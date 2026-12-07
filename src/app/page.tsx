@@ -1033,7 +1033,7 @@ function Dashboard() {
           </div>
         </div>
 
-        {/* Center: Search & Status Filter Bar */}
+        {/* Center: Search & Status Filter Bar
         <div className="flex items-center flex-1 min-w-0 max-w-xl">
           <div
             className={`flex items-center w-full h-9 sm:h-10 rounded-xl border focus-within:border-blue-600 focus-within:ring-2 focus-within:ring-blue-600/15 transition pl-3 pr-1 ${
@@ -1079,7 +1079,7 @@ function Dashboard() {
               <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
             </div>
           </div>
-        </div>
+        </div> */}
 
         {/* Right: Single Upload Button, Night Mode Toggle, Sign Out & Alert Bell */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 relative">

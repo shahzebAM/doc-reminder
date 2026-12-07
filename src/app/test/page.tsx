@@ -13,14 +13,17 @@ import {
   KeyRound,
   Lock,
   Mail,
+  Moon,
   RotateCcw,
   SlidersHorizontal,
   Smartphone,
+  Sun,
   Volume2,
 } from "lucide-react";
 
 const DEV_FLAGS_KEY = "docreminder_dev_flags_v1";
 const DEV_SESSION_KEY = "docreminder_dev_unlocked_v1";
+const THEME_CACHE_KEY = "docreminder_theme_v1";
 
 // Encoded character sequence (decoded at runtime; no plaintext string stored in code)
 const _0x9f2a = [90, 111, 71, 111, 129, 108, 105];
@@ -28,6 +31,11 @@ const _0x9f2a = [90, 111, 71, 111, 129, 108, 105];
 function verifyDevPasscode(input: string): boolean {
   const expected = String.fromCharCode(..._0x9f2a.map((code) => code - 7));
   return input === expected;
+}
+
+function getErrMsg(err: unknown): string {
+  if (err instanceof Error && err.message) return err.message;
+  return "Something went wrong";
 }
 
 interface DevFlags {
@@ -78,6 +86,7 @@ function ToggleRow({
   description,
   checked,
   disabled = false,
+  darkMode = false,
   onChange,
 }: {
   icon: React.ReactNode;
@@ -85,23 +94,46 @@ function ToggleRow({
   description: string;
   checked: boolean;
   disabled?: boolean;
+  darkMode?: boolean;
   onChange: (next: boolean) => void;
 }) {
   return (
     <div
       className={`flex items-center justify-between gap-4 p-4 rounded-xl border transition ${
         disabled
-          ? "bg-slate-50/70 border-slate-200/60 opacity-55"
-          : "bg-white border-slate-200/80 hover:border-blue-200"
+          ? darkMode
+            ? "bg-slate-800/40 border-slate-800 opacity-50"
+            : "bg-slate-50/70 border-slate-200/60 opacity-55"
+          : darkMode
+            ? "bg-slate-800/70 border-slate-700/80 hover:border-blue-500/50"
+            : "bg-white border-slate-200/80 hover:border-blue-200"
       }`}
     >
       <div className="flex items-start gap-3">
-        <div className="w-8 h-8 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center shrink-0 mt-0.5">
+        <div
+          className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
+            darkMode
+              ? "bg-blue-950/70 text-blue-400"
+              : "bg-blue-50 text-blue-600"
+          }`}
+        >
           {icon}
         </div>
         <div>
-          <p className="text-xs font-semibold text-slate-900">{title}</p>
-          <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">{description}</p>
+          <p
+            className={`text-xs font-semibold ${
+              darkMode ? "text-slate-100" : "text-slate-900"
+            }`}
+          >
+            {title}
+          </p>
+          <p
+            className={`text-[11px] mt-0.5 leading-relaxed ${
+              darkMode ? "text-slate-400" : "text-slate-500"
+            }`}
+          >
+            {description}
+          </p>
         </div>
       </div>
 
@@ -112,7 +144,11 @@ function ToggleRow({
         disabled={disabled}
         onClick={() => onChange(!checked)}
         className={`relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-transparent transition-colors duration-200 cursor-pointer disabled:cursor-not-allowed ${
-          checked ? "bg-blue-600" : "bg-slate-200"
+          checked
+            ? "bg-blue-600"
+            : darkMode
+              ? "bg-slate-700"
+              : "bg-slate-200"
         }`}
       >
         <span
@@ -127,6 +163,7 @@ function ToggleRow({
 
 function DeveloperTestConsole() {
   const { data: session } = useSession();
+  const [darkMode, setDarkMode] = useState(false);
   const [unlocked, setUnlocked] = useState(false);
   const [authChecked, setAuthChecked] = useState(false);
   const [passInput, setPassInput] = useState("");
@@ -141,6 +178,18 @@ function DeveloperTestConsole() {
 
   useEffect(() => {
     try {
+      const savedTheme = localStorage.getItem(THEME_CACHE_KEY);
+      if (savedTheme === "dark") {
+        setDarkMode(true);
+      } else if (savedTheme === "light") {
+        setDarkMode(false);
+      } else if (
+        typeof window !== "undefined" &&
+        window.matchMedia("(prefers-color-scheme: dark)").matches
+      ) {
+        setDarkMode(true);
+      }
+
       if (sessionStorage.getItem(DEV_SESSION_KEY) === "1") {
         setUnlocked(true);
       }
@@ -153,7 +202,35 @@ function DeveloperTestConsole() {
     } finally {
       setAuthChecked(true);
     }
+
+    function handleStorageSync(e: StorageEvent) {
+      if (e.key === THEME_CACHE_KEY) {
+        setDarkMode(e.newValue === "dark");
+      }
+      if (e.key === DEV_FLAGS_KEY && e.newValue) {
+        try {
+          setFlags({ ...DEFAULT_DEV_FLAGS, ...JSON.parse(e.newValue) });
+        } catch {
+          // Ignore malformed flags
+        }
+      }
+    }
+
+    window.addEventListener("storage", handleStorageSync);
+    return () => window.removeEventListener("storage", handleStorageSync);
   }, []);
+
+  function toggleDarkMode() {
+    setDarkMode((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(THEME_CACHE_KEY, next ? "dark" : "light");
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  }
 
   function handleUnlock(e: React.FormEvent) {
     e.preventDefault();
@@ -222,8 +299,8 @@ function DeveloperTestConsole() {
       if (!res.ok || data.error) throw new Error(data.error || "Mobile test failed");
       if (flags.enableAudioChime) playTestChime();
       setStatusMsg(`Mobile sound test scheduled for ${data.scheduledTimeDisplay} (in 3 min).`);
-    } catch (err: any) {
-      setErrorMsg(err.message);
+    } catch (err: unknown) {
+      setErrorMsg(getErrMsg(err));
     } finally {
       setRunningMobile(false);
     }
@@ -242,8 +319,8 @@ function DeveloperTestConsole() {
       const data = await res.json();
       if (!res.ok || data.error) throw new Error(data.error || "Email test failed");
       setStatusMsg(`Test email dispatched to ${data.email}.`);
-    } catch (err: any) {
-      setErrorMsg(err.message);
+    } catch (err: unknown) {
+      setErrorMsg(getErrMsg(err));
     } finally {
       setRunningEmail(false);
     }
@@ -253,17 +330,51 @@ function DeveloperTestConsole() {
 
   if (!unlocked) {
     return (
-      <div className="min-h-screen bg-gradient-to-b from-blue-50/60 via-white to-[#F8FAFC] flex items-center justify-center px-4 antialiased">
-        <div className="max-w-sm w-full bg-white rounded-3xl border border-slate-200/80 shadow-[0_8px_30px_rgb(15,23,42,0.04)] p-8">
+      <div
+        className={`min-h-screen flex items-center justify-center px-4 antialiased transition-colors duration-200 ${
+          darkMode
+            ? "bg-gradient-to-b from-slate-950 via-slate-900 to-slate-950"
+            : "bg-gradient-to-b from-blue-50/60 via-white to-[#F8FAFC]"
+        }`}
+      >
+        <div
+          className={`max-w-sm w-full rounded-3xl border p-8 relative transition-colors ${
+            darkMode
+              ? "bg-slate-900 border-slate-800 shadow-2xl"
+              : "bg-white border-slate-200/80 shadow-[0_8px_30px_rgb(15,23,42,0.04)]"
+          }`}
+        >
+          <button
+            type="button"
+            onClick={toggleDarkMode}
+            title={darkMode ? "Switch to Light Mode" : "Switch to Night Mode"}
+            aria-label="Toggle night mode"
+            className={`absolute top-5 right-5 w-8 h-8 rounded-xl border flex items-center justify-center transition cursor-pointer ${
+              darkMode
+                ? "border-slate-700 bg-slate-800 hover:bg-slate-700 text-amber-400"
+                : "border-slate-200/90 bg-white hover:bg-slate-50 text-slate-600"
+            }`}
+          >
+            {darkMode ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+          </button>
+
           <div className="w-11 h-11 rounded-2xl bg-blue-600 text-white flex items-center justify-center mx-auto mb-4 shadow-xs shadow-blue-600/20">
             <KeyRound className="w-5 h-5" />
           </div>
 
           <div className="text-center">
-            <h1 className="text-lg font-semibold tracking-tight text-slate-900">
+            <h1
+              className={`text-lg font-semibold tracking-tight ${
+                darkMode ? "text-slate-100" : "text-slate-900"
+              }`}
+            >
               Restricted Access
             </h1>
-            <p className="text-xs text-slate-500 mt-1">
+            <p
+              className={`text-xs mt-1 ${
+                darkMode ? "text-slate-400" : "text-slate-500"
+              }`}
+            >
               Enter the developer passphrase to unlock controls.
             </p>
           </div>
@@ -280,24 +391,38 @@ function DeveloperTestConsole() {
                   setPassInput(e.target.value);
                   if (passError) setPassError(false);
                 }}
-                className={`w-full rounded-xl border bg-white pl-3.5 pr-10 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-3 transition ${
+                className={`w-full rounded-xl border pl-3.5 pr-10 py-2.5 text-sm placeholder:text-slate-400 focus:outline-none focus:ring-3 transition ${
+                  darkMode
+                    ? "bg-slate-800 text-slate-100"
+                    : "bg-white text-slate-900"
+                } ${
                   passError
-                    ? "border-rose-400 focus:border-rose-500 focus:ring-rose-500/10"
-                    : "border-slate-200 focus:border-blue-600 focus:ring-blue-600/10"
+                    ? "border-rose-400 focus:border-rose-500 focus:ring-rose-500/15"
+                    : darkMode
+                      ? "border-slate-700 focus:border-blue-500 focus:ring-blue-500/15"
+                      : "border-slate-200 focus:border-blue-600 focus:ring-blue-600/10"
                 }`}
               />
               <button
                 type="button"
                 onClick={() => setShowPass((v) => !v)}
                 aria-label={showPass ? "Hide passphrase" : "Show passphrase"}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                className={`absolute right-3 top-1/2 -translate-y-1/2 cursor-pointer ${
+                  darkMode
+                    ? "text-slate-400 hover:text-slate-200"
+                    : "text-slate-400 hover:text-slate-600"
+                }`}
               >
                 {showPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               </button>
             </div>
 
             {passError && (
-              <p className="text-xs text-rose-600 flex items-center gap-1.5">
+              <p
+                className={`text-xs flex items-center gap-1.5 ${
+                  darkMode ? "text-rose-400" : "text-rose-600"
+                }`}
+              >
                 <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                 Invalid passphrase. Try again.
               </p>
@@ -314,7 +439,11 @@ function DeveloperTestConsole() {
           <div className="mt-5 text-center">
             <a
               href="/"
-              className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-blue-600 transition"
+              className={`inline-flex items-center gap-1 text-xs transition ${
+                darkMode
+                  ? "text-slate-400 hover:text-blue-400"
+                  : "text-slate-400 hover:text-blue-600"
+              }`}
             >
               <ArrowLeft className="w-3 h-3" />
               Return to workspace
@@ -326,19 +455,39 @@ function DeveloperTestConsole() {
   }
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] text-slate-900 antialiased">
+    <div
+      className={`min-h-screen antialiased transition-colors duration-200 ${
+        darkMode ? "bg-slate-950 text-slate-100" : "bg-[#F8FAFC] text-slate-900"
+      }`}
+    >
       {/* Minimal Header */}
-      <header className="h-16 bg-white border-b border-slate-200/80 px-4 sm:px-6 flex items-center justify-between">
+      <header
+        className={`h-16 border-b px-4 sm:px-6 flex items-center justify-between transition-colors ${
+          darkMode
+            ? "bg-slate-900 border-slate-800"
+            : "bg-white border-slate-200/80"
+        }`}
+      >
         <div className="flex items-center gap-3">
           <div className="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-xs shadow-blue-600/20">
             <SlidersHorizontal className="w-4.5 h-4.5" />
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <h1 className="text-sm font-bold tracking-tight text-slate-900">
+              <h1
+                className={`text-sm font-bold tracking-tight ${
+                  darkMode ? "text-slate-100" : "text-slate-900"
+                }`}
+              >
                 Developer Feature Controls
               </h1>
-              <span className="text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-100">
+              <span
+                className={`text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-md border ${
+                  darkMode
+                    ? "bg-blue-950/70 text-blue-300 border-blue-800/80"
+                    : "bg-blue-50 text-blue-700 border-blue-100"
+                }`}
+              >
                 /test
               </span>
             </div>
@@ -351,8 +500,26 @@ function DeveloperTestConsole() {
         <div className="flex items-center gap-2">
           <button
             type="button"
+            onClick={toggleDarkMode}
+            title={darkMode ? "Switch to Light Mode" : "Switch to Night Mode"}
+            aria-label="Toggle night mode"
+            className={`w-9 h-9 rounded-xl border flex items-center justify-center transition cursor-pointer ${
+              darkMode
+                ? "border-slate-700 bg-slate-800 hover:bg-slate-700 text-amber-400"
+                : "border-slate-200/90 bg-white hover:bg-slate-50 text-slate-600"
+            }`}
+          >
+            {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+          </button>
+
+          <button
+            type="button"
             onClick={handleLock}
-            className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl bg-white border border-slate-200 hover:border-rose-200 hover:bg-rose-50 text-xs font-medium text-slate-600 hover:text-rose-700 transition cursor-pointer"
+            className={`inline-flex items-center gap-1.5 h-9 px-3 rounded-xl border text-xs font-medium transition cursor-pointer ${
+              darkMode
+                ? "bg-slate-800 border-slate-700 hover:border-rose-800 hover:bg-rose-950/60 text-slate-200 hover:text-rose-300"
+                : "bg-white border-slate-200 hover:border-rose-200 hover:bg-rose-50 text-slate-600 hover:text-rose-700"
+            }`}
           >
             <Lock className="w-3.5 h-3.5" />
             Lock
@@ -370,25 +537,57 @@ function DeveloperTestConsole() {
 
       <main className="max-w-2xl mx-auto px-4 py-8 space-y-6">
         {statusMsg && (
-          <div className="p-3.5 rounded-xl bg-blue-50 border border-blue-200/80 text-blue-900 text-xs font-medium flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-blue-600 shrink-0" />
+          <div
+            className={`p-3.5 rounded-xl border text-xs font-medium flex items-center gap-2 ${
+              darkMode
+                ? "bg-blue-950/60 border-blue-900/80 text-blue-200"
+                : "bg-blue-50 border-blue-200/80 text-blue-900"
+            }`}
+          >
+            <CheckCircle2 className="w-4 h-4 text-blue-500 shrink-0" />
             <span>{statusMsg}</span>
           </div>
         )}
 
         {errorMsg && (
-          <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200/80 text-rose-700 text-xs font-medium flex items-center gap-2">
+          <div
+            className={`p-3.5 rounded-xl border text-xs font-medium flex items-center gap-2 ${
+              darkMode
+                ? "bg-rose-950/60 border-rose-900/80 text-rose-200"
+                : "bg-rose-50 border-rose-200/80 text-rose-700"
+            }`}
+          >
             <AlertCircle className="w-4 h-4 shrink-0" />
             <span>{errorMsg}</span>
           </div>
         )}
 
         {/* Feature Flag Toggles */}
-        <section className="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-2xs space-y-4">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-3.5">
+        <section
+          className={`rounded-2xl border p-6 shadow-2xs space-y-4 transition-colors ${
+            darkMode
+              ? "bg-slate-900 border-slate-800"
+              : "bg-white border-slate-200/80"
+          }`}
+        >
+          <div
+            className={`flex items-center justify-between border-b pb-3.5 ${
+              darkMode ? "border-slate-800" : "border-slate-100"
+            }`}
+          >
             <div>
-              <h2 className="text-sm font-semibold text-slate-900">UI Feature Toggles</h2>
-              <p className="text-xs text-slate-500 mt-0.5">
+              <h2
+                className={`text-sm font-semibold ${
+                  darkMode ? "text-slate-100" : "text-slate-900"
+                }`}
+              >
+                UI Feature Toggles
+              </h2>
+              <p
+                className={`text-xs mt-0.5 ${
+                  darkMode ? "text-slate-400" : "text-slate-500"
+                }`}
+              >
                 Control which diagnostic triggers and panels appear in the main workspace.
               </p>
             </div>
@@ -396,7 +595,11 @@ function DeveloperTestConsole() {
             <button
               type="button"
               onClick={handleResetDefaults}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 hover:border-blue-200 hover:bg-blue-50/50 text-xs font-medium text-slate-600 hover:text-blue-700 transition cursor-pointer"
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium transition cursor-pointer ${
+                darkMode
+                  ? "border-slate-700 bg-slate-800 hover:border-blue-500/50 hover:bg-blue-950/40 text-slate-300 hover:text-blue-300"
+                  : "border-slate-200 hover:border-blue-200 hover:bg-blue-50/50 text-slate-600 hover:text-blue-700"
+              }`}
             >
               <RotateCcw className="w-3 h-3" />
               Reset
@@ -409,15 +612,17 @@ function DeveloperTestConsole() {
               title="Enable Test Alerts (Master Switch)"
               description="Enables or disables all test alert buttons and diagnostic menus across the main UI."
               checked={flags.enableTestAlerts}
+              darkMode={darkMode}
               onChange={(val) => updateFlag("enableTestAlerts", val)}
             />
 
             <ToggleRow
               icon={<Smartphone className="w-4 h-4" />}
-              title="Sidebar 'Test Alert' Button"
-              description="Shows the quick mobile sound test trigger next to the Upload button in the left directory."
+              title="Sidebar 'Test Alert' Dropdown"
+              description="Shows the mobile and email test alert dropdown inside the left directory."
               checked={flags.showSidebarTestAlert}
               disabled={!flags.enableTestAlerts}
+              darkMode={darkMode}
               onChange={(val) => updateFlag("showSidebarTestAlert", val)}
             />
 
@@ -427,6 +632,7 @@ function DeveloperTestConsole() {
               description="Shows the top-right notification bell with Test Mobile Sound and Test Gmail Alert actions."
               checked={flags.showHeaderBellDiagnostics}
               disabled={!flags.enableTestAlerts}
+              darkMode={darkMode}
               onChange={(val) => updateFlag("showHeaderBellDiagnostics", val)}
             />
 
@@ -435,6 +641,7 @@ function DeveloperTestConsole() {
               title="Browser Audio Chime"
               description="Plays a two-tone confirmation chime in the browser when due alerts or mobile tests run."
               checked={flags.enableAudioChime}
+              darkMode={darkMode}
               onChange={(val) => updateFlag("enableAudioChime", val)}
             />
 
@@ -443,16 +650,37 @@ function DeveloperTestConsole() {
               title="Sidebar Storage Sync Meter"
               description="Displays the Google Drive storage usage bar pinned at the bottom of the left directory."
               checked={flags.showStorageSync}
+              darkMode={darkMode}
               onChange={(val) => updateFlag("showStorageSync", val)}
             />
           </div>
         </section>
 
         {/* Direct Diagnostic Triggers */}
-        <section className="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-2xs space-y-4">
-          <div className="border-b border-slate-100 pb-3.5">
-            <h2 className="text-sm font-semibold text-slate-900">Direct Alert Sandbox</h2>
-            <p className="text-xs text-slate-500 mt-0.5">
+        <section
+          className={`rounded-2xl border p-6 shadow-2xs space-y-4 transition-colors ${
+            darkMode
+              ? "bg-slate-900 border-slate-800"
+              : "bg-white border-slate-200/80"
+          }`}
+        >
+          <div
+            className={`border-b pb-3.5 ${
+              darkMode ? "border-slate-800" : "border-slate-100"
+            }`}
+          >
+            <h2
+              className={`text-sm font-semibold ${
+                darkMode ? "text-slate-100" : "text-slate-900"
+              }`}
+            >
+              Direct Alert Sandbox
+            </h2>
+            <p
+              className={`text-xs mt-0.5 ${
+                darkMode ? "text-slate-400" : "text-slate-500"
+              }`}
+            >
               {session?.user?.email
                 ? `Authenticated as ${session.user.email}`
                 : "Sign in on the main workspace to run live Calendar and Gmail tests."}
@@ -464,9 +692,13 @@ function DeveloperTestConsole() {
               type="button"
               onClick={triggerMobileTest}
               disabled={runningMobile || !session}
-              className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl border border-slate-200 hover:border-blue-300 hover:bg-blue-50/50 text-xs font-medium text-slate-700 hover:text-blue-700 transition cursor-pointer disabled:opacity-45"
+              className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl border text-xs font-medium transition cursor-pointer disabled:opacity-45 ${
+                darkMode
+                  ? "border-slate-700 bg-slate-800 hover:border-blue-500/50 hover:bg-blue-950/40 text-slate-200 hover:text-blue-300"
+                  : "border-slate-200 hover:border-blue-300 hover:bg-blue-50/50 text-slate-700 hover:text-blue-700"
+              }`}
             >
-              <Smartphone className="w-3.5 h-3.5 text-blue-600" />
+              <Smartphone className="w-3.5 h-3.5 text-blue-500" />
               {runningMobile ? "Scheduling..." : "Test Mobile (3m)"}
             </button>
 
@@ -474,18 +706,26 @@ function DeveloperTestConsole() {
               type="button"
               onClick={triggerEmailTest}
               disabled={runningEmail || !session}
-              className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl border border-slate-200 hover:border-blue-300 hover:bg-blue-50/50 text-xs font-medium text-slate-700 hover:text-blue-700 transition cursor-pointer disabled:opacity-45"
+              className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl border text-xs font-medium transition cursor-pointer disabled:opacity-45 ${
+                darkMode
+                  ? "border-slate-700 bg-slate-800 hover:border-blue-500/50 hover:bg-blue-950/40 text-slate-200 hover:text-blue-300"
+                  : "border-slate-200 hover:border-blue-300 hover:bg-blue-50/50 text-slate-700 hover:text-blue-700"
+              }`}
             >
-              <Mail className="w-3.5 h-3.5 text-blue-600" />
+              <Mail className="w-3.5 h-3.5 text-blue-500" />
               {runningEmail ? "Sending..." : "Test Gmail Now"}
             </button>
 
             <button
               type="button"
               onClick={playTestChime}
-              className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl border border-slate-200 hover:border-blue-300 hover:bg-blue-50/50 text-xs font-medium text-slate-700 hover:text-blue-700 transition cursor-pointer"
+              className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl border text-xs font-medium transition cursor-pointer ${
+                darkMode
+                  ? "border-slate-700 bg-slate-800 hover:border-blue-500/50 hover:bg-blue-950/40 text-slate-200 hover:text-blue-300"
+                  : "border-slate-200 hover:border-blue-300 hover:bg-blue-50/50 text-slate-700 hover:text-blue-700"
+              }`}
             >
-              <Volume2 className="w-3.5 h-3.5 text-blue-600" />
+              <Volume2 className="w-3.5 h-3.5 text-blue-500" />
               Play Chime
             </button>
           </div>

@@ -105,6 +105,11 @@ function formatBytes(bytes: number): string {
   return `${value >= 100 || idx === 0 ? value.toFixed(0) : value.toFixed(1)} ${units[idx]}`;
 }
 
+function canPreviewBlobInBrowser(fileName: string): boolean {
+  const ext = fileName.split(".").pop()?.toLowerCase() || "";
+  return ["pdf", "png", "jpg", "jpeg", "gif", "webp", "svg", "txt"].includes(ext);
+}
+
 function getLocalTodayStr(): string {
   const now = new Date();
   const y = now.getFullYear();
@@ -668,7 +673,8 @@ function Dashboard() {
     const clientToday = getLocalTodayStr();
     const remindAt = calculateReminderDate(capturedExpiry, capturedMonths, capturedDays);
     const tempId = `temp-${Date.now()}`;
-    const localBlobUrl = URL.createObjectURL(capturedFile);
+    const canLocalPreview = canPreviewBlobInBrowser(capturedFile.name);
+    const localBlobUrl = canLocalPreview ? URL.createObjectURL(capturedFile) : "";
 
     const optimisticItem: ReminderItem = {
       id: tempId,
@@ -766,7 +772,9 @@ function Dashboard() {
       setSelectedId((curr) => (curr === tempId ? null : curr));
       setError(getErrMsg(err));
     } finally {
-      URL.revokeObjectURL(localBlobUrl);
+      if (localBlobUrl) {
+        URL.revokeObjectURL(localBlobUrl);
+      }
     }
   }
 
@@ -1824,19 +1832,21 @@ function Dashboard() {
                       Reupload / Edit
                     </button>
 
-                    <a
-                      href={selectedItem.webViewLink}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className={`inline-flex items-center gap-1 px-3 py-2 sm:py-1.5 rounded-xl border text-xs font-medium transition ${
-                        darkMode
-                          ? "bg-blue-950/60 hover:bg-blue-950 border-blue-800/80 text-blue-300"
-                          : "bg-blue-50 hover:bg-blue-100/80 border-blue-100 text-blue-700"
-                      }`}
-                    >
-                      Open Drive
-                      <ArrowUpRight className="w-3.5 h-3.5" />
-                    </a>
+                    {selectedItem.webViewLink && !selectedItem.syncing && (
+                      <a
+                        href={selectedItem.webViewLink}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className={`inline-flex items-center gap-1 px-3 py-2 sm:py-1.5 rounded-xl border text-xs font-medium transition ${
+                          darkMode
+                            ? "bg-blue-950/60 hover:bg-blue-950 border-blue-800/80 text-blue-300"
+                            : "bg-blue-50 hover:bg-blue-100/80 border-blue-100 text-blue-700"
+                        }`}
+                      >
+                        Open Drive
+                        <ArrowUpRight className="w-3.5 h-3.5" />
+                      </a>
+                    )}
 
                     {!selectedItem.completed && selectedItem.notifyMobile && (
                       <button
@@ -2013,14 +2023,16 @@ function Dashboard() {
                   <span className="text-[11px] font-medium text-slate-400">
                     Secure Document Preview
                   </span>
-                  <a
-                    href={selectedItem.webViewLink}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-[11px] font-medium text-blue-500 hover:underline"
-                  >
-                    Open full screen
-                  </a>
+                  {selectedItem.webViewLink && !selectedItem.syncing && (
+                    <a
+                      href={selectedItem.webViewLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-[11px] font-medium text-blue-500 hover:underline"
+                    >
+                      Open full screen
+                    </a>
+                  )}
                 </div>
 
                 {selectedItem.driveFileId ? (
@@ -2029,15 +2041,53 @@ function Dashboard() {
                     title={selectedItem.title}
                     className="w-full flex-1 border-0 bg-white"
                   />
-                ) : selectedItem.localPreviewUrl ? (
+                ) : selectedItem.localPreviewUrl &&
+                  canPreviewBlobInBrowser(selectedItem.fileName) ? (
                   <iframe
                     src={selectedItem.localPreviewUrl}
                     title={selectedItem.title}
                     className="w-full flex-1 border-0 bg-white"
                   />
                 ) : (
-                  <div className="flex-1 flex items-center justify-center text-xs text-slate-400 p-8">
-                    Preview unavailable. Use Open Drive above to view the file.
+                  <div className="flex-1 flex flex-col items-center justify-center text-center p-8 space-y-2.5">
+                    {selectedItem.syncing ? (
+                      <>
+                        <Loader2 className="w-6 h-6 animate-spin text-blue-500" />
+                        <p
+                          className={`text-xs font-medium ${
+                            darkMode ? "text-slate-200" : "text-slate-700"
+                          }`}
+                        >
+                          Preparing Google Drive preview for {selectedItem.fileName}...
+                        </p>
+                        <p className="text-[11px] text-slate-400 max-w-xs">
+                          Spreadsheets and Office files render automatically once Drive sync
+                          completes.
+                        </p>
+                      </>
+                    ) : (
+                      <>
+                        <FileText className="w-7 h-7 text-blue-500" />
+                        <p
+                          className={`text-xs font-medium ${
+                            darkMode ? "text-slate-200" : "text-slate-700"
+                          }`}
+                        >
+                          Inline preview is unavailable for this file type.
+                        </p>
+                        {selectedItem.webViewLink && (
+                          <a
+                            href={selectedItem.webViewLink}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium transition"
+                          >
+                            Open in Google Drive
+                            <ArrowUpRight className="w-3.5 h-3.5" />
+                          </a>
+                        )}
+                      </>
+                    )}
                   </div>
                 )}
               </div>

@@ -99,7 +99,7 @@ function ToggleRow({
 }) {
   return (
     <div
-      className={`flex items-center justify-between gap-4 p-4 rounded-xl border transition ${
+      className={`flex items-start sm:items-center justify-between gap-3 sm:gap-4 p-3.5 sm:p-4 rounded-xl border transition ${
         disabled
           ? darkMode
             ? "bg-slate-800/40 border-slate-800 opacity-50"
@@ -109,7 +109,7 @@ function ToggleRow({
             : "bg-white border-slate-200/80 hover:border-blue-200"
       }`}
     >
-      <div className="flex items-start gap-3">
+      <div className="flex items-start gap-2.5 sm:gap-3 min-w-0">
         <div
           className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
             darkMode
@@ -119,9 +119,9 @@ function ToggleRow({
         >
           {icon}
         </div>
-        <div>
+        <div className="min-w-0">
           <p
-            className={`text-xs font-semibold ${
+            className={`text-xs font-semibold leading-snug ${
               darkMode ? "text-slate-100" : "text-slate-900"
             }`}
           >
@@ -143,7 +143,7 @@ function ToggleRow({
         aria-checked={checked}
         disabled={disabled}
         onClick={() => onChange(!checked)}
-        className={`relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-transparent transition-colors duration-200 cursor-pointer disabled:cursor-not-allowed ${
+        className={`relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-transparent transition-colors duration-200 cursor-pointer disabled:cursor-not-allowed mt-0.5 sm:mt-0 ${
           checked
             ? "bg-blue-600"
             : darkMode
@@ -331,14 +331,14 @@ function DeveloperTestConsole() {
   if (!unlocked) {
     return (
       <div
-        className={`min-h-screen flex items-center justify-center px-4 antialiased transition-colors duration-200 ${
+        className={`min-h-[100dvh] flex items-center justify-center px-4 py-8 antialiased transition-colors duration-200 ${
           darkMode
             ? "bg-gradient-to-b from-slate-950 via-slate-900 to-slate-950"
             : "bg-gradient-to-b from-blue-50/60 via-white to-[#F8FAFC]"
         }`}
       >
         <div
-          className={`max-w-sm w-full rounded-3xl border p-8 relative transition-colors ${
+          className={`max-w-sm w-full rounded-2xl sm:rounded-3xl border p-6 sm:p-8 relative transition-colors ${
             darkMode
               ? "bg-slate-900 border-slate-800 shadow-2xl"
               : "bg-white border-slate-200/80 shadow-[0_8px_30px_rgb(15,23,42,0.04)]"
@@ -349,7 +349,7 @@ function DeveloperTestConsole() {
             onClick={toggleDarkMode}
             title={darkMode ? "Switch to Light Mode" : "Switch to Night Mode"}
             aria-label="Toggle night mode"
-            className={`absolute top-5 right-5 w-8 h-8 rounded-xl border flex items-center justify-center transition cursor-pointer ${
+            className={`absolute top-4 right-4 sm:top-5 sm:right-5 w-8 h-8 rounded-xl border flex items-center justify-center transition cursor-pointer ${
               darkMode
                 ? "border-slate-700 bg-slate-800 hover:bg-slate-700 text-amber-400"
                 : "border-slate-200/90 bg-white hover:bg-slate-50 text-slate-600"
@@ -391,7 +391,7 @@ function DeveloperTestConsole() {
                   setPassInput(e.target.value);
                   if (passError) setPassError(false);
                 }}
-                className={`w-full rounded-xl border pl-3.5 pr-10 py-2.5 text-sm placeholder:text-slate-400 focus:outline-none focus:ring-3 transition ${
+                className={`w-full rounded-xl border pl-3.5 pr-10 py-2.5 text-base sm:text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 transition ${
                   darkMode
                     ? "bg-slate-800 text-slate-100"
                     : "bg-white text-slate-900"
@@ -407,7 +407,7 @@ function DeveloperTestConsole() {
                 type="button"
                 onClick={() => setShowPass((v) => !v)}
                 aria-label={showPass ? "Hide passphrase" : "Show passphrase"}
-                className={`absolute right-3 top-1/2 -translate-y-1/2 cursor-pointer ${
+                className={`absolute right-3 top-1/2 -translate-y-1/2 p-1 cursor-pointer ${
                   darkMode
                     ? "text-slate-400 hover:text-slate-200"
                     : "text-slate-400 hover:text-slate-600"
@@ -456,33 +456,33 @@ function DeveloperTestConsole() {
 
   return (
     <div
-      className={`min-h-screen antialiased transition-colors duration-200 ${
+      className={`min-h-[100dvh] antialiased transition-colors duration-200 ${
         darkMode ? "bg-slate-950 text-slate-100" : "bg-[#F8FAFC] text-slate-900"
       }`}
     >
-      {/* Minimal Header */}
+      {/* Responsive Sticky Header */}
       <header
-        className={`h-16 border-b px-4 sm:px-6 flex items-center justify-between transition-colors ${
+        className={`sticky top-0 z-30 h-16 border-b px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-4 transition-colors ${
           darkMode
-            ? "bg-slate-900 border-slate-800"
-            : "bg-white border-slate-200/80"
+            ? "bg-slate-900/95 border-slate-800 backdrop-blur-sm"
+            : "bg-white/95 border-slate-200/80 backdrop-blur-sm"
         }`}
       >
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-xs shadow-blue-600/20">
-            <SlidersHorizontal className="w-4.5 h-4.5" />
+        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+          <div className="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-xs shadow-blue-600/20 shrink-0">
+            <SlidersHorizontal className="w-4 h-4" />
           </div>
-          <div>
-            <div className="flex items-center gap-2">
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 sm:gap-2">
               <h1
-                className={`text-sm font-bold tracking-tight ${
+                className={`text-xs sm:text-sm font-bold tracking-tight truncate ${
                   darkMode ? "text-slate-100" : "text-slate-900"
                 }`}
               >
-                Developer Feature Controls
+                Developer Controls
               </h1>
               <span
-                className={`text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-md border ${
+                className={`text-[10px] font-semibold uppercase tracking-wider px-1.5 sm:px-2 py-0.5 rounded-md border shrink-0 ${
                   darkMode
                     ? "bg-blue-950/70 text-blue-300 border-blue-800/80"
                     : "bg-blue-50 text-blue-700 border-blue-100"
@@ -491,13 +491,13 @@ function DeveloperTestConsole() {
                 /test
               </span>
             </div>
-            <p className="text-[11px] text-slate-400">
+            <p className="hidden sm:block text-[11px] text-slate-400 truncate">
               Hidden route — toggles UI diagnostics and workspace modules locally
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <button
             type="button"
             onClick={toggleDarkMode}
@@ -515,67 +515,69 @@ function DeveloperTestConsole() {
           <button
             type="button"
             onClick={handleLock}
-            className={`inline-flex items-center gap-1.5 h-9 px-3 rounded-xl border text-xs font-medium transition cursor-pointer ${
+            title="Lock Developer Console"
+            aria-label="Lock Developer Console"
+            className={`inline-flex items-center justify-center gap-1.5 w-9 sm:w-auto h-9 sm:px-3 rounded-xl border text-xs font-medium transition cursor-pointer ${
               darkMode
                 ? "bg-slate-800 border-slate-700 hover:border-rose-800 hover:bg-rose-950/60 text-slate-200 hover:text-rose-300"
                 : "bg-white border-slate-200 hover:border-rose-200 hover:bg-rose-50 text-slate-600 hover:text-rose-700"
             }`}
           >
             <Lock className="w-3.5 h-3.5" />
-            Lock
+            <span className="hidden sm:inline">Lock</span>
           </button>
 
           <a
             href="/"
-            className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium transition shadow-xs shadow-blue-600/15"
+            className="inline-flex items-center gap-1.5 h-9 px-2.5 sm:px-3.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium transition shadow-xs shadow-blue-600/15"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            Workspace
+            <span>Workspace</span>
           </a>
         </div>
       </header>
 
-      <main className="max-w-2xl mx-auto px-4 py-8 space-y-6">
+      <main className="max-w-2xl mx-auto px-3.5 sm:px-6 py-5 sm:py-8 space-y-4 sm:space-y-6">
         {statusMsg && (
           <div
-            className={`p-3.5 rounded-xl border text-xs font-medium flex items-center gap-2 ${
+            className={`p-3.5 rounded-xl border text-xs font-medium flex items-start sm:items-center gap-2 ${
               darkMode
                 ? "bg-blue-950/60 border-blue-900/80 text-blue-200"
                 : "bg-blue-50 border-blue-200/80 text-blue-900"
             }`}
           >
-            <CheckCircle2 className="w-4 h-4 text-blue-500 shrink-0" />
+            <CheckCircle2 className="w-4 h-4 text-blue-500 shrink-0 mt-0.5 sm:mt-0" />
             <span>{statusMsg}</span>
           </div>
         )}
 
         {errorMsg && (
           <div
-            className={`p-3.5 rounded-xl border text-xs font-medium flex items-center gap-2 ${
+            className={`p-3.5 rounded-xl border text-xs font-medium flex items-start sm:items-center gap-2 ${
               darkMode
                 ? "bg-rose-950/60 border-rose-900/80 text-rose-200"
                 : "bg-rose-50 border-rose-200/80 text-rose-700"
             }`}
           >
-            <AlertCircle className="w-4 h-4 shrink-0" />
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 sm:mt-0" />
             <span>{errorMsg}</span>
           </div>
         )}
 
         {/* Feature Flag Toggles */}
         <section
-          className={`rounded-2xl border p-6 shadow-2xs space-y-4 transition-colors ${
+          className={`rounded-2xl border p-4 sm:p-6 shadow-2xs space-y-4 transition-colors ${
             darkMode
               ? "bg-slate-900 border-slate-800"
               : "bg-white border-slate-200/80"
           }`}
         >
           <div
-            className={`flex items-center justify-between border-b pb-3.5 ${
+            className={`flex flex-wrap items-start sm:items-center justify-between gap-3 border-b pb-3.5 ${
               darkMode ? "border-slate-800" : "border-slate-100"
             }`}
           >
-            <div>
+            <div className="min-w-0">
               <h2
                 className={`text-sm font-semibold ${
                   darkMode ? "text-slate-100" : "text-slate-900"
@@ -595,7 +597,7 @@ function DeveloperTestConsole() {
             <button
               type="button"
               onClick={handleResetDefaults}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium transition cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium transition cursor-pointer shrink-0 ${
                 darkMode
                   ? "border-slate-700 bg-slate-800 hover:border-blue-500/50 hover:bg-blue-950/40 text-slate-300 hover:text-blue-300"
                   : "border-slate-200 hover:border-blue-200 hover:bg-blue-50/50 text-slate-600 hover:text-blue-700"
@@ -606,7 +608,7 @@ function DeveloperTestConsole() {
             </button>
           </div>
 
-          <div className="space-y-3">
+          <div className="space-y-2.5 sm:space-y-3">
             <ToggleRow
               icon={<Bell className="w-4 h-4" />}
               title="Enable Test Alerts (Master Switch)"
@@ -658,7 +660,7 @@ function DeveloperTestConsole() {
 
         {/* Direct Diagnostic Triggers */}
         <section
-          className={`rounded-2xl border p-6 shadow-2xs space-y-4 transition-colors ${
+          className={`rounded-2xl border p-4 sm:p-6 shadow-2xs space-y-4 transition-colors ${
             darkMode
               ? "bg-slate-900 border-slate-800"
               : "bg-white border-slate-200/80"
@@ -677,7 +679,7 @@ function DeveloperTestConsole() {
               Direct Alert Sandbox
             </h2>
             <p
-              className={`text-xs mt-0.5 ${
+              className={`text-xs mt-0.5 break-all sm:break-normal ${
                 darkMode ? "text-slate-400" : "text-slate-500"
               }`}
             >
@@ -687,46 +689,46 @@ function DeveloperTestConsole() {
             </p>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-3">
             <button
               type="button"
               onClick={triggerMobileTest}
               disabled={runningMobile || !session}
-              className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl border text-xs font-medium transition cursor-pointer disabled:opacity-45 ${
+              className={`flex items-center justify-center gap-2 py-2.5 px-3.5 rounded-xl border text-xs font-medium transition cursor-pointer disabled:opacity-45 ${
                 darkMode
                   ? "border-slate-700 bg-slate-800 hover:border-blue-500/50 hover:bg-blue-950/40 text-slate-200 hover:text-blue-300"
                   : "border-slate-200 hover:border-blue-300 hover:bg-blue-50/50 text-slate-700 hover:text-blue-700"
               }`}
             >
-              <Smartphone className="w-3.5 h-3.5 text-blue-500" />
-              {runningMobile ? "Scheduling..." : "Test Mobile (3m)"}
+              <Smartphone className="w-3.5 h-3.5 text-blue-500 shrink-0" />
+              <span>{runningMobile ? "Scheduling..." : "Test Mobile (3m)"}</span>
             </button>
 
             <button
               type="button"
               onClick={triggerEmailTest}
               disabled={runningEmail || !session}
-              className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl border text-xs font-medium transition cursor-pointer disabled:opacity-45 ${
+              className={`flex items-center justify-center gap-2 py-2.5 px-3.5 rounded-xl border text-xs font-medium transition cursor-pointer disabled:opacity-45 ${
                 darkMode
                   ? "border-slate-700 bg-slate-800 hover:border-blue-500/50 hover:bg-blue-950/40 text-slate-200 hover:text-blue-300"
                   : "border-slate-200 hover:border-blue-300 hover:bg-blue-50/50 text-slate-700 hover:text-blue-700"
               }`}
             >
-              <Mail className="w-3.5 h-3.5 text-blue-500" />
-              {runningEmail ? "Sending..." : "Test Gmail Now"}
+              <Mail className="w-3.5 h-3.5 text-blue-500 shrink-0" />
+              <span>{runningEmail ? "Sending..." : "Test Gmail Now"}</span>
             </button>
 
             <button
               type="button"
               onClick={playTestChime}
-              className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl border text-xs font-medium transition cursor-pointer ${
+              className={`flex items-center justify-center gap-2 py-2.5 px-3.5 rounded-xl border text-xs font-medium transition cursor-pointer ${
                 darkMode
                   ? "border-slate-700 bg-slate-800 hover:border-blue-500/50 hover:bg-blue-950/40 text-slate-200 hover:text-blue-300"
                   : "border-slate-200 hover:border-blue-300 hover:bg-blue-50/50 text-slate-700 hover:text-blue-700"
               }`}
             >
-              <Volume2 className="w-3.5 h-3.5 text-blue-500" />
-              Play Chime
+              <Volume2 className="w-3.5 h-3.5 text-blue-500 shrink-0" />
+              <span>Play Chime</span>
             </button>
           </div>
         </section>

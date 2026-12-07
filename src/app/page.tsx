@@ -81,6 +81,9 @@ const STORAGE_CACHE_KEY = "docreminder_storage_cache_v1";
 const DEV_FLAGS_KEY = "docreminder_dev_flags_v1";
 const THEME_CACHE_KEY = "docreminder_theme_v1";
 
+const MAX_LEAD_MONTHS = 12;
+const MAX_LEAD_DAYS = 365;
+
 const DEFAULT_DEV_FLAGS: DevFlags = {
   enableTestAlerts: true,
   showSidebarTestAlert: true,
@@ -145,16 +148,27 @@ function calculateReminderDate(
   const [year, month, day] = expiryDateStr.split("-").map(Number);
   if (!year || !month || !day) return "";
 
-  const targetMonthIndex = month - 1 - monthsBefore;
+  const safeMonths = Number.isFinite(monthsBefore)
+    ? Math.min(MAX_LEAD_MONTHS, Math.max(0, Math.floor(monthsBefore)))
+    : 0;
+  const safeDays = Number.isFinite(daysBefore)
+    ? Math.min(MAX_LEAD_DAYS, Math.max(0, Math.floor(daysBefore)))
+    : 0;
+
+  const targetMonthIndex = month - 1 - safeMonths;
   const temp = new Date(Date.UTC(year, targetMonthIndex, 1));
+  if (Number.isNaN(temp.getTime())) return "";
+
   const maxDaysInMonth = new Date(
     Date.UTC(temp.getUTCFullYear(), temp.getUTCMonth() + 1, 0)
   ).getUTCDate();
   const clampedDay = Math.min(day, maxDaysInMonth);
 
   const result = new Date(
-    Date.UTC(temp.getUTCFullYear(), temp.getUTCMonth(), clampedDay - daysBefore)
+    Date.UTC(temp.getUTCFullYear(), temp.getUTCMonth(), clampedDay - safeDays)
   );
+  if (Number.isNaN(result.getTime())) return "";
+
   return result.toISOString().split("T")[0];
 }
 
@@ -311,8 +325,10 @@ function Dashboard() {
   const [testingEmail, setTestingEmail] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [leadLimitToast, setLeadLimitToast] = useState<string | null>(null);
   const hydratedFromCache = useRef(false);
   const sidebarTestDropdownRef = useRef<HTMLDivElement | null>(null);
+  const leadToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Create modal states
   const [createModalOpen, setCreateModalOpen] = useState(false);
@@ -339,6 +355,62 @@ function Dashboard() {
   // Filter states
   const [activeTab, setActiveTab] = useState<FilterTab>("all");
   const [globalSearch, setGlobalSearch] = useState("");
+
+  function showLeadLimitToast(message: string) {
+    setLeadLimitToast(message);
+    if (leadToastTimerRef.current) {
+      clearTimeout(leadToastTimerRef.current);
+    }
+    leadToastTimerRef.current = setTimeout(() => {
+      setLeadLimitToast(null);
+    }, 2800);
+  }
+
+  useEffect(() => {
+    return () => {
+      if (leadToastTimerRef.current) {
+        clearTimeout(leadToastTimerRef.current);
+      }
+    };
+  }, []);
+
+  function handleMonthsChange(rawValue: string, setter: (val: string) => void) {
+    const digitsOnly = rawValue.replace(/\D/g, "");
+    if (digitsOnly === "") {
+      setter("");
+      return;
+    }
+    const parsed = Number.parseInt(digitsOnly, 10);
+    if (Number.isNaN(parsed)) {
+      setter("0");
+      return;
+    }
+    if (parsed > MAX_LEAD_MONTHS) {
+      setter(String(MAX_LEAD_MONTHS));
+      showLeadLimitToast(`Max months reached (limit: ${MAX_LEAD_MONTHS} months)`);
+      return;
+    }
+    setter(String(parsed));
+  }
+
+  function handleDaysChange(rawValue: string, setter: (val: string) => void) {
+    const digitsOnly = rawValue.replace(/\D/g, "");
+    if (digitsOnly === "") {
+      setter("");
+      return;
+    }
+    const parsed = Number.parseInt(digitsOnly, 10);
+    if (Number.isNaN(parsed)) {
+      setter("0");
+      return;
+    }
+    if (parsed > MAX_LEAD_DAYS) {
+      setter(String(MAX_LEAD_DAYS));
+      showLeadLimitToast(`Max days reached (limit: ${MAX_LEAD_DAYS} days)`);
+      return;
+    }
+    setter(String(parsed));
+  }
 
   useEffect(() => {
     try {
@@ -453,8 +525,8 @@ function Dashboard() {
   }, []);
 
   const previewRemindDate = useMemo(() => {
-    const m = Math.max(0, Number(remindBeforeMonths) || 0);
-    const d = Math.max(0, Number(remindBeforeDays) || 0);
+    const m = Math.min(MAX_LEAD_MONTHS, Math.max(0, Number(remindBeforeMonths) || 0));
+    const d = Math.min(MAX_LEAD_DAYS, Math.max(0, Number(remindBeforeDays) || 0));
     return calculateReminderDate(expiryDate, m, d);
   }, [expiryDate, remindBeforeMonths, remindBeforeDays]);
 
@@ -464,8 +536,8 @@ function Dashboard() {
   }, [previewRemindDate]);
 
   const editPreviewRemindDate = useMemo(() => {
-    const m = Math.max(0, Number(editMonths) || 0);
-    const d = Math.max(0, Number(editDays) || 0);
+    const m = Math.min(MAX_LEAD_MONTHS, Math.max(0, Number(editMonths) || 0));
+    const d = Math.min(MAX_LEAD_DAYS, Math.max(0, Number(editDays) || 0));
     return calculateReminderDate(editExpiryDate, m, d);
   }, [editExpiryDate, editMonths, editDays]);
 
@@ -507,13 +579,19 @@ function Dashboard() {
     }
   }
 
+  function openCreateModal() {
+    setLeadLimitToast(null);
+    setCreateModalOpen(true);
+  }
+
   function openEditModal(item: ReminderItem) {
+    setLeadLimitToast(null);
     setEditingItem(item);
     setEditTitle(item.title);
     setEditNotes(item.notes);
     setEditExpiryDate(item.expiryDate);
-    setEditMonths(String(item.remindBeforeMonths));
-    setEditDays(String(item.remindBeforeDays));
+    setEditMonths(String(Math.min(MAX_LEAD_MONTHS, Math.max(0, item.remindBeforeMonths))));
+    setEditDays(String(Math.min(MAX_LEAD_DAYS, Math.max(0, item.remindBeforeDays))));
     setEditNotifyMobile(item.notifyMobile);
     setEditNotifyEmail(item.notifyEmail);
     setEditFile(null);
@@ -573,13 +651,17 @@ function Dashboard() {
 
     setError(null);
     setNotice(null);
+    setLeadLimitToast(null);
 
     const capturedFile = file;
     const capturedTitle = title.trim();
     const capturedNotes = notes.trim();
     const capturedExpiry = expiryDate;
-    const capturedMonths = Math.max(0, Number(remindBeforeMonths) || 0);
-    const capturedDays = Math.max(0, Number(remindBeforeDays) || 0);
+    const capturedMonths = Math.min(
+      MAX_LEAD_MONTHS,
+      Math.max(0, Number(remindBeforeMonths) || 0)
+    );
+    const capturedDays = Math.min(MAX_LEAD_DAYS, Math.max(0, Number(remindBeforeDays) || 0));
     const capturedMobile = notifyMobile;
     const capturedEmail = notifyEmail;
     const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
@@ -694,14 +776,15 @@ function Dashboard() {
 
     setError(null);
     setNotice(null);
+    setLeadLimitToast(null);
 
     const targetItem = editingItem;
     const capturedFile = editFile;
     const capturedTitle = editTitle.trim();
     const capturedNotes = editNotes.trim();
     const capturedExpiry = editExpiryDate;
-    const capturedMonths = Math.max(0, Number(editMonths) || 0);
-    const capturedDays = Math.max(0, Number(editDays) || 0);
+    const capturedMonths = Math.min(MAX_LEAD_MONTHS, Math.max(0, Number(editMonths) || 0));
+    const capturedDays = Math.min(MAX_LEAD_DAYS, Math.max(0, Number(editDays) || 0));
     const capturedMobile = editNotifyMobile;
     const capturedEmail = editNotifyEmail;
     const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
@@ -996,7 +1079,7 @@ function Dashboard() {
             : "bg-white border-slate-200/80"
         }`}
       >
-        {/* Left: Drawer Toggle on Mobile/Tablet + Brand Identity on Desktop */}
+        {/* Left: Drawer Toggle on Mobile/Tablet + Brand Identity */}
         <div className="flex items-center gap-2.5 shrink-0">
           <button
             type="button"
@@ -1013,12 +1096,12 @@ function Dashboard() {
 
           <div
             onClick={() => setSelectedId(null)}
-            className="hidden lg:flex items-center gap-2.5 cursor-pointer"
+            className="flex items-center gap-2.5 cursor-pointer"
           >
-            <div className="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-sm shadow-blue-600/20 shrink-0">
-              <FileText className="w-5 h-5" />
+            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-sm shadow-blue-600/20 shrink-0">
+              <FileText className="w-4.5 h-4.5 sm:w-5 sm:h-5" />
             </div>
-            <div>
+            <div className="hidden sm:block">
               <h1
                 className={`text-[15px] font-bold tracking-tight leading-tight ${
                   darkMode ? "text-slate-100" : "text-slate-900"
@@ -1033,59 +1116,11 @@ function Dashboard() {
           </div>
         </div>
 
-        {/* Center: Search & Status Filter Bar
-        <div className="flex items-center flex-1 min-w-0 max-w-xl">
-          <div
-            className={`flex items-center w-full h-9 sm:h-10 rounded-xl border focus-within:border-blue-600 focus-within:ring-2 focus-within:ring-blue-600/15 transition pl-3 pr-1 ${
-              darkMode
-                ? "bg-slate-800/90 border-slate-700 focus-within:bg-slate-800"
-                : "bg-slate-100/80 border-slate-200/80 focus-within:bg-white"
-            }`}
-          >
-            <Search className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-slate-400 shrink-0" />
-            <input
-              type="text"
-              placeholder="Search documents..."
-              value={globalSearch}
-              onChange={(e) => setGlobalSearch(e.target.value)}
-              className={`w-full min-w-0 bg-transparent px-2 text-base sm:text-xs placeholder:text-slate-400 focus:outline-none ${
-                darkMode ? "text-slate-100" : "text-slate-900"
-              }`}
-            />
-            {globalSearch && (
-              <button
-                onClick={() => setGlobalSearch("")}
-                className="p-1 text-slate-400 hover:text-slate-600 cursor-pointer shrink-0"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
-            <div className="hidden sm:block relative shrink-0">
-              <select
-                value={activeTab}
-                onChange={(e) => setActiveTab(e.target.value as FilterTab)}
-                aria-label="Filter status"
-                className={`appearance-none h-8 pl-2.5 pr-7 rounded-lg border text-xs font-medium hover:border-blue-400 focus:outline-none cursor-pointer ${
-                  darkMode
-                    ? "bg-slate-900 border-slate-700 text-slate-200"
-                    : "bg-white border-slate-200/90 text-slate-700"
-                }`}
-              >
-                <option value="all">All ({stats.total})</option>
-                <option value="overdue">Due ({stats.overdue})</option>
-                <option value="upcoming">Upcoming ({stats.upcoming})</option>
-                <option value="completed">Renewed ({stats.completed})</option>
-              </select>
-              <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
-            </div>
-          </div>
-        </div> */}
-
         {/* Right: Single Upload Button, Night Mode Toggle, Sign Out & Alert Bell */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 relative">
           <button
             type="button"
-            onClick={() => setCreateModalOpen(true)}
+            onClick={openCreateModal}
             className="inline-flex items-center justify-center gap-1.5 h-9 px-2.5 sm:px-3.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold tracking-wide transition shadow-sm shadow-blue-600/15 cursor-pointer"
           >
             <Upload className="w-3.5 h-3.5" />
@@ -1390,8 +1425,8 @@ function Dashboard() {
               )}
             </div>
 
-            {/* Compact Mobile Status Tabs */}
-            <div className="flex sm:hidden items-center gap-1 pt-0.5">
+            {/* Compact Status Tabs */}
+            <div className="flex items-center gap-1 pt-0.5">
               {(
                 [
                   { id: "all", label: "All", count: stats.total },
@@ -2039,7 +2074,10 @@ function Dashboard() {
                 </p>
               </div>
               <button
-                onClick={() => setCreateModalOpen(false)}
+                onClick={() => {
+                  setCreateModalOpen(false);
+                  setLeadLimitToast(null);
+                }}
                 className={`p-1.5 rounded-lg transition cursor-pointer ${
                   darkMode
                     ? "text-slate-400 hover:text-slate-200 hover:bg-slate-800"
@@ -2116,76 +2154,105 @@ function Dashboard() {
                 />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label
-                    className={`block text-xs font-medium mb-1.5 ${
-                      darkMode ? "text-slate-300" : "text-slate-700"
-                    }`}
-                  >
-                    Expiry Date *
-                  </label>
-                  <input
-                    type="date"
-                    required
-                    value={expiryDate}
-                    onChange={(e) => setExpiryDate(e.target.value)}
-                    className={`w-full rounded-xl border px-3.5 py-2 text-base sm:text-sm focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15 transition ${
-                      darkMode
-                        ? "border-slate-700 bg-slate-800 text-slate-100 [color-scheme:dark]"
-                        : "border-slate-200 bg-white text-slate-900"
-                    }`}
-                  />
-                </div>
+              <div className="space-y-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      className={`block text-xs font-medium mb-1.5 ${
+                        darkMode ? "text-slate-300" : "text-slate-700"
+                      }`}
+                    >
+                      Expiry Date *
+                    </label>
+                    <input
+                      type="date"
+                      required
+                      value={expiryDate}
+                      onChange={(e) => setExpiryDate(e.target.value)}
+                      className={`w-full rounded-xl border px-3.5 py-2 text-base sm:text-sm focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15 transition ${
+                        darkMode
+                          ? "border-slate-700 bg-slate-800 text-slate-100 [color-scheme:dark]"
+                          : "border-slate-200 bg-white text-slate-900"
+                      }`}
+                    />
+                  </div>
 
-                <div>
-                  <label
-                    className={`block text-xs font-medium mb-1.5 ${
-                      darkMode ? "text-slate-300" : "text-slate-700"
-                    }`}
-                  >
-                    Lead Time Before Expiry *
-                  </label>
-                  <div className="grid grid-cols-2 gap-2">
-                    <div className="relative">
-                      <input
-                        type="number"
-                        min={0}
-                        max={60}
-                        value={remindBeforeMonths}
-                        onChange={(e) => setRemindBeforeMonths(e.target.value)}
-                        placeholder="0"
-                        className={`w-full rounded-xl border pl-3 pr-10 py-2 text-base sm:text-sm tabular-nums focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15 transition ${
-                          darkMode
-                            ? "border-slate-700 bg-slate-800 text-slate-100"
-                            : "border-slate-200 bg-white text-slate-900"
-                        }`}
-                      />
-                      <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] text-slate-400">
-                        Mo
-                      </span>
-                    </div>
+                  <div>
+                    <label
+                      className={`block text-xs font-medium mb-1.5 ${
+                        darkMode ? "text-slate-300" : "text-slate-700"
+                      }`}
+                    >
+                      Lead Time Before Expiry *
+                    </label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="relative">
+                        <input
+                          type="number"
+                          min={0}
+                          max={MAX_LEAD_MONTHS}
+                          value={remindBeforeMonths}
+                          onChange={(e) =>
+                            handleMonthsChange(e.target.value, setRemindBeforeMonths)
+                          }
+                          placeholder="0"
+                          className={`w-full rounded-xl border pl-3 pr-10 py-2 text-base sm:text-sm tabular-nums focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15 transition ${
+                            darkMode
+                              ? "border-slate-700 bg-slate-800 text-slate-100"
+                              : "border-slate-200 bg-white text-slate-900"
+                          }`}
+                        />
+                        <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] text-slate-400">
+                          Mo
+                        </span>
+                      </div>
 
-                    <div className="relative">
-                      <input
-                        type="number"
-                        min={0}
-                        max={365}
-                        value={remindBeforeDays}
-                        onChange={(e) => setRemindBeforeDays(e.target.value)}
-                        placeholder="0"
-                        className={`w-full rounded-xl border pl-3 pr-11 py-2 text-base sm:text-sm tabular-nums focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15 transition ${
-                          darkMode
-                            ? "border-slate-700 bg-slate-800 text-slate-100"
-                            : "border-slate-200 bg-white text-slate-900"
-                        }`}
-                      />
-                      <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] text-slate-400">
-                        Days
-                      </span>
+                      <div className="relative">
+                        <input
+                          type="number"
+                          min={0}
+                          max={MAX_LEAD_DAYS}
+                          value={remindBeforeDays}
+                          onChange={(e) =>
+                            handleDaysChange(e.target.value, setRemindBeforeDays)
+                          }
+                          placeholder="0"
+                          className={`w-full rounded-xl border pl-3 pr-11 py-2 text-base sm:text-sm tabular-nums focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15 transition ${
+                            darkMode
+                              ? "border-slate-700 bg-slate-800 text-slate-100"
+                              : "border-slate-200 bg-white text-slate-900"
+                          }`}
+                        />
+                        <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] text-slate-400">
+                          Days
+                        </span>
+                      </div>
                     </div>
                   </div>
                 </div>
+
+                {leadLimitToast && (
+                  <div
+                    role="status"
+                    className={`flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg border text-[11px] font-medium transition-all ${
+                      darkMode
+                        ? "bg-amber-950/70 border-amber-800/80 text-amber-200"
+                        : "bg-amber-50 border-amber-200 text-amber-800"
+                    }`}
+                  >
+                    <span className="flex items-center gap-1.5">
+                      <AlertCircle className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                      {leadLimitToast}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setLeadLimitToast(null)}
+                      className="text-amber-500 hover:text-amber-400 cursor-pointer shrink-0"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div>
@@ -2317,7 +2384,10 @@ function Dashboard() {
               <div className="flex items-center justify-end gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => setCreateModalOpen(false)}
+                  onClick={() => {
+                    setCreateModalOpen(false);
+                    setLeadLimitToast(null);
+                  }}
                   className={`px-4 py-2.5 sm:py-2 rounded-xl border text-xs font-medium transition cursor-pointer ${
                     darkMode
                       ? "border-slate-700 text-slate-300 hover:bg-slate-800"
@@ -2366,7 +2436,10 @@ function Dashboard() {
                 </p>
               </div>
               <button
-                onClick={() => setEditingItem(null)}
+                onClick={() => {
+                  setEditingItem(null);
+                  setLeadLimitToast(null);
+                }}
                 className={`p-1.5 rounded-lg transition cursor-pointer ${
                   darkMode
                     ? "text-slate-400 hover:text-slate-200 hover:bg-slate-800"
@@ -2437,73 +2510,98 @@ function Dashboard() {
                 />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label
-                    className={`block text-xs font-medium mb-1.5 ${
-                      darkMode ? "text-slate-300" : "text-slate-700"
-                    }`}
-                  >
-                    Expiry Date *
-                  </label>
-                  <input
-                    type="date"
-                    required
-                    value={editExpiryDate}
-                    onChange={(e) => setEditExpiryDate(e.target.value)}
-                    className={`w-full rounded-xl border px-3.5 py-2 text-base sm:text-sm focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15 transition ${
-                      darkMode
-                        ? "border-slate-700 bg-slate-800 text-slate-100 [color-scheme:dark]"
-                        : "border-slate-200 bg-white text-slate-900"
-                    }`}
-                  />
-                </div>
+              <div className="space-y-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      className={`block text-xs font-medium mb-1.5 ${
+                        darkMode ? "text-slate-300" : "text-slate-700"
+                      }`}
+                    >
+                      Expiry Date *
+                    </label>
+                    <input
+                      type="date"
+                      required
+                      value={editExpiryDate}
+                      onChange={(e) => setEditExpiryDate(e.target.value)}
+                      className={`w-full rounded-xl border px-3.5 py-2 text-base sm:text-sm focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15 transition ${
+                        darkMode
+                          ? "border-slate-700 bg-slate-800 text-slate-100 [color-scheme:dark]"
+                          : "border-slate-200 bg-white text-slate-900"
+                      }`}
+                    />
+                  </div>
 
-                <div>
-                  <label
-                    className={`block text-xs font-medium mb-1.5 ${
-                      darkMode ? "text-slate-300" : "text-slate-700"
-                    }`}
-                  >
-                    Lead Time Before Expiry
-                  </label>
-                  <div className="grid grid-cols-2 gap-2">
-                    <div className="relative">
-                      <input
-                        type="number"
-                        min={0}
-                        max={60}
-                        value={editMonths}
-                        onChange={(e) => setEditMonths(e.target.value)}
-                        className={`w-full rounded-xl border pl-3 pr-10 py-2 text-base sm:text-sm tabular-nums focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15 transition ${
-                          darkMode
-                            ? "border-slate-700 bg-slate-800 text-slate-100"
-                            : "border-slate-200 bg-white text-slate-900"
-                        }`}
-                      />
-                      <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] text-slate-400">
-                        Mo
-                      </span>
-                    </div>
-                    <div className="relative">
-                      <input
-                        type="number"
-                        min={0}
-                        max={365}
-                        value={editDays}
-                        onChange={(e) => setEditDays(e.target.value)}
-                        className={`w-full rounded-xl border pl-3 pr-11 py-2 text-base sm:text-sm tabular-nums focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15 transition ${
-                          darkMode
-                            ? "border-slate-700 bg-slate-800 text-slate-100"
-                            : "border-slate-200 bg-white text-slate-900"
-                        }`}
-                      />
-                      <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] text-slate-400">
-                        Days
-                      </span>
+                  <div>
+                    <label
+                      className={`block text-xs font-medium mb-1.5 ${
+                        darkMode ? "text-slate-300" : "text-slate-700"
+                      }`}
+                    >
+                      Lead Time Before Expiry
+                    </label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="relative">
+                        <input
+                          type="number"
+                          min={0}
+                          max={MAX_LEAD_MONTHS}
+                          value={editMonths}
+                          onChange={(e) => handleMonthsChange(e.target.value, setEditMonths)}
+                          className={`w-full rounded-xl border pl-3 pr-10 py-2 text-base sm:text-sm tabular-nums focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15 transition ${
+                            darkMode
+                              ? "border-slate-700 bg-slate-800 text-slate-100"
+                              : "border-slate-200 bg-white text-slate-900"
+                          }`}
+                        />
+                        <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] text-slate-400">
+                          Mo
+                        </span>
+                      </div>
+                      <div className="relative">
+                        <input
+                          type="number"
+                          min={0}
+                          max={MAX_LEAD_DAYS}
+                          value={editDays}
+                          onChange={(e) => handleDaysChange(e.target.value, setEditDays)}
+                          className={`w-full rounded-xl border pl-3 pr-11 py-2 text-base sm:text-sm tabular-nums focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15 transition ${
+                            darkMode
+                              ? "border-slate-700 bg-slate-800 text-slate-100"
+                              : "border-slate-200 bg-white text-slate-900"
+                          }`}
+                        />
+                        <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] text-slate-400">
+                          Days
+                        </span>
+                      </div>
                     </div>
                   </div>
                 </div>
+
+                {leadLimitToast && (
+                  <div
+                    role="status"
+                    className={`flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg border text-[11px] font-medium transition-all ${
+                      darkMode
+                        ? "bg-amber-950/70 border-amber-800/80 text-amber-200"
+                        : "bg-amber-50 border-amber-200 text-amber-800"
+                    }`}
+                  >
+                    <span className="flex items-center gap-1.5">
+                      <AlertCircle className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                      {leadLimitToast}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setLeadLimitToast(null)}
+                      className="text-amber-500 hover:text-amber-400 cursor-pointer shrink-0"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div>
@@ -2603,7 +2701,10 @@ function Dashboard() {
               <div className="flex items-center justify-end gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => setEditingItem(null)}
+                  onClick={() => {
+                    setEditingItem(null);
+                    setLeadLimitToast(null);
+                  }}
                   className={`px-4 py-2.5 sm:py-2 rounded-xl border text-xs font-medium transition cursor-pointer ${
                     darkMode
                       ? "border-slate-700 text-slate-300 hover:bg-slate-800"

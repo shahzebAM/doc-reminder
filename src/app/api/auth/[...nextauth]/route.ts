@@ -1,4 +1,4 @@
-import NextAuth from "next-auth";
+import NextAuth, { NextAuthOptions } from "next-auth";
 import GoogleProvider from "next-auth/providers/google";
 
 async function refreshAccessToken(token: any) {
@@ -28,7 +28,7 @@ async function refreshAccessToken(token: any) {
   }
 }
 
-const handler = NextAuth({
+export const authOptions: NextAuthOptions = {
   providers: [
     GoogleProvider({
       clientId: process.env.GOOGLE_CLIENT_ID!,
@@ -66,10 +66,13 @@ const handler = NextAuth({
       return refreshAccessToken(token);
     },
     async session({ session, token }) {
+      (session as any).accessToken = token.accessToken;
       (session as any).error = token.error;
       return session;
     },
   },
-});
+};
+
+const handler = NextAuth(authOptions);
 
 export { handler as GET, handler as POST };

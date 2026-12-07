@@ -8,6 +8,7 @@ import {
   Bell,
   BellRing,
   Calendar,
+  CalendarPlus,
   Check,
   ChevronDown,
   FileCheck2,
@@ -17,10 +18,13 @@ import {
   Loader2,
   LogOut,
   Mail,
+  Menu,
+  Moon,
   RefreshCw,
   Search,
   ShieldCheck,
   Smartphone,
+  Sun,
   Trash2,
   Upload,
   Volume2,
@@ -63,11 +67,19 @@ interface DevFlags {
   showStorageSync: boolean;
 }
 
+interface SessionWithAuthError {
+  error?: string;
+  user?: {
+    email?: string | null;
+  };
+}
+
 type FilterTab = "all" | "upcoming" | "overdue" | "completed";
 
 const CACHE_KEY = "docreminder_items_cache_v1";
 const STORAGE_CACHE_KEY = "docreminder_storage_cache_v1";
 const DEV_FLAGS_KEY = "docreminder_dev_flags_v1";
+const THEME_CACHE_KEY = "docreminder_theme_v1";
 
 const DEFAULT_DEV_FLAGS: DevFlags = {
   enableTestAlerts: true,
@@ -76,6 +88,11 @@ const DEFAULT_DEV_FLAGS: DevFlags = {
   enableAudioChime: true,
   showStorageSync: true,
 };
+
+function getErrMsg(err: unknown): string {
+  if (err instanceof Error && err.message) return err.message;
+  return "Something went wrong";
+}
 
 function formatBytes(bytes: number): string {
   if (!bytes || bytes <= 0) return "0 B";
@@ -148,12 +165,19 @@ function formatLeadTime(months: number, days: number): string {
   return parts.length > 0 ? `${parts.join(", ")} before expiry` : "On expiry date";
 }
 
-function getDueStatus(remindAt: string, expiryDate: string, completed: boolean) {
+function getDueStatus(
+  remindAt: string,
+  expiryDate: string,
+  completed: boolean,
+  darkMode = false
+) {
   if (completed) {
     return {
       label: "Renewed",
-      badgeClass: "bg-blue-50 text-blue-700 border-blue-200/80",
-      dotClass: "bg-blue-600",
+      badgeClass: darkMode
+        ? "bg-blue-950/60 text-blue-300 border-blue-800/80"
+        : "bg-blue-50 text-blue-700 border-blue-200/80",
+      dotClass: "bg-blue-500",
       isOverdue: false,
     };
   }
@@ -169,7 +193,9 @@ function getDueStatus(remindAt: string, expiryDate: string, completed: boolean) 
   if (expDate.getTime() < today.getTime()) {
     return {
       label: "Expired",
-      badgeClass: "bg-rose-50 text-rose-700 border-rose-200/80",
+      badgeClass: darkMode
+        ? "bg-rose-950/60 text-rose-300 border-rose-800/80"
+        : "bg-rose-50 text-rose-700 border-rose-200/80",
       dotClass: "bg-rose-500",
       isOverdue: true,
     };
@@ -177,7 +203,9 @@ function getDueStatus(remindAt: string, expiryDate: string, completed: boolean) 
   if (diffRemindDays < 0) {
     return {
       label: `Due (${Math.abs(diffRemindDays)}d ago)`,
-      badgeClass: "bg-rose-50 text-rose-700 border-rose-200/80",
+      badgeClass: darkMode
+        ? "bg-rose-950/60 text-rose-300 border-rose-800/80"
+        : "bg-rose-50 text-rose-700 border-rose-200/80",
       dotClass: "bg-rose-500",
       isOverdue: true,
     };
@@ -186,24 +214,74 @@ function getDueStatus(remindAt: string, expiryDate: string, completed: boolean) 
     return {
       label: "Remind Today",
       badgeClass: "bg-blue-600 text-white border-blue-600",
-      dotClass: "bg-blue-600",
+      dotClass: "bg-blue-500",
       isOverdue: false,
     };
   }
   if (diffRemindDays <= 7) {
     return {
       label: `In ${diffRemindDays}d`,
-      badgeClass: "bg-sky-50 text-sky-700 border-sky-200/80",
+      badgeClass: darkMode
+        ? "bg-sky-950/60 text-sky-300 border-sky-800/80"
+        : "bg-sky-50 text-sky-700 border-sky-200/80",
       dotClass: "bg-sky-500",
       isOverdue: false,
     };
   }
   return {
     label: `In ${diffRemindDays} days`,
-    badgeClass: "bg-slate-50 text-slate-600 border-slate-200/80",
-    dotClass: "bg-slate-400",
+    badgeClass: darkMode
+      ? "bg-slate-800 text-slate-300 border-slate-700"
+      : "bg-slate-50 text-slate-600 border-slate-200/80",
+    dotClass: darkMode ? "bg-slate-500" : "bg-slate-400",
     isOverdue: false,
   };
+}
+
+function downloadAppleCalendarIcs(item: ReminderItem) {
+  const escapeIcs = (val: string) =>
+    val.replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\n/g, "\\n");
+
+  const dateCompact = item.remindAt.replace(/-/g, "");
+  const dtStamp = new Date().toISOString().replace(/[-:]/g, "").split(".")[0] + "Z";
+  const desc = [
+    `Document Renewal Due: ${item.title}`,
+    `Expiry Date: ${item.expiryDate}`,
+    `File: ${item.fileName}`,
+    ...(item.notes ? [`Notes: ${item.notes}`] : []),
+    `Drive Link: ${item.webViewLink}`,
+  ].join("\n");
+
+  const icsContent = [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//DocReminder//Renewal Alert//EN",
+    "CALSCALE:GREGORIAN",
+    "BEGIN:VEVENT",
+    `UID:${item.id}@docreminder`,
+    `DTSTAMP:${dtStamp}`,
+    `DTSTART:${dateCompact}T090000`,
+    `DTEND:${dateCompact}T091500`,
+    `SUMMARY:${escapeIcs(`Document Renewal: ${item.title} (Expires ${item.expiryDate})`)}`,
+    `DESCRIPTION:${escapeIcs(desc)}`,
+    "BEGIN:VALARM",
+    "TRIGGER:-PT0M",
+    "ACTION:DISPLAY",
+    `DESCRIPTION:${escapeIcs(`Document Renewal Due: ${item.title}`)}`,
+    "END:VALARM",
+    "END:VEVENT",
+    "END:VCALENDAR",
+  ].join("\r\n");
+
+  const blob = new Blob([icsContent], { type: "text/calendar;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${item.title.replace(/[^a-z0-9_-]+/gi, "_")}_renewal.ics`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
 }
 
 async function parseApiResponse(res: Response) {
@@ -220,17 +298,21 @@ async function parseApiResponse(res: Response) {
 function Dashboard() {
   const { data: session, status } = useSession();
   const [devFlags, setDevFlags] = useState<DevFlags>(DEFAULT_DEV_FLAGS);
+  const [darkMode, setDarkMode] = useState(false);
   const [reminders, setReminders] = useState<ReminderItem[]>([]);
   const [storageQuota, setStorageQuota] = useState<DriveStorageQuota | null>(null);
   const [initialLoading, setInitialLoading] = useState(true);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
   const [checkedIds, setCheckedIds] = useState<string[]>([]);
   const [bellOpen, setBellOpen] = useState(false);
+  const [sidebarTestMenuOpen, setSidebarTestMenuOpen] = useState(false);
   const [testingMobile, setTestingMobile] = useState(false);
   const [testingEmail, setTestingEmail] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const hydratedFromCache = useRef(false);
+  const sidebarTestDropdownRef = useRef<HTMLDivElement | null>(null);
 
   // Create modal states
   const [createModalOpen, setCreateModalOpen] = useState(false);
@@ -257,6 +339,50 @@ function Dashboard() {
   // Filter states
   const [activeTab, setActiveTab] = useState<FilterTab>("all");
   const [globalSearch, setGlobalSearch] = useState("");
+
+  useEffect(() => {
+    try {
+      const savedTheme = localStorage.getItem(THEME_CACHE_KEY);
+      if (savedTheme === "dark") {
+        setDarkMode(true);
+      } else if (
+        !savedTheme &&
+        typeof window !== "undefined" &&
+        window.matchMedia("(prefers-color-scheme: dark)").matches
+      ) {
+        setDarkMode(true);
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+  }, []);
+
+  function toggleDarkMode() {
+    setDarkMode((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(THEME_CACHE_KEY, next ? "dark" : "light");
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  }
+
+  useEffect(() => {
+    function handleOutsideClick(e: MouseEvent) {
+      if (
+        sidebarTestDropdownRef.current &&
+        !sidebarTestDropdownRef.current.contains(e.target as Node)
+      ) {
+        setSidebarTestMenuOpen(false);
+      }
+    }
+    if (sidebarTestMenuOpen) {
+      document.addEventListener("mousedown", handleOutsideClick);
+    }
+    return () => document.removeEventListener("mousedown", handleOutsideClick);
+  }, [sidebarTestMenuOpen]);
 
   useEffect(() => {
     function syncDevFlags() {
@@ -293,7 +419,11 @@ function Dashboard() {
       try {
         const persistable = next
           .filter((item) => !item.syncing)
-          .map(({ localPreviewUrl: _unused, ...rest }) => rest);
+          .map((item) => {
+            const copy = { ...item };
+            delete copy.localPreviewUrl;
+            return copy;
+          });
         localStorage.setItem(CACHE_KEY, JSON.stringify(persistable));
       } catch {
         // Ignore storage quota errors
@@ -340,7 +470,8 @@ function Dashboard() {
   }, [editExpiryDate, editMonths, editDays]);
 
   useEffect(() => {
-    if ((session as any)?.error === "RefreshAccessTokenError") {
+    const typedSession = session as SessionWithAuthError | null;
+    if (typedSession?.error === "RefreshAccessTokenError") {
       signIn("google");
     }
   }, [session]);
@@ -365,9 +496,16 @@ function Dashboard() {
           playNotificationChime();
         }
       })
-      .catch((err) => setError(err.message))
+      .catch((err: unknown) => setError(getErrMsg(err)))
       .finally(() => setInitialLoading(false));
   }, [status, devFlags.enableAudioChime]);
+
+  function handleSelectDocument(id: string) {
+    setSelectedId(id);
+    if (typeof window !== "undefined" && window.innerWidth < 1024) {
+      setSidebarOpen(false);
+    }
+  }
 
   function openEditModal(item: ReminderItem) {
     setEditingItem(item);
@@ -396,11 +534,12 @@ function Dashboard() {
       if (!res.ok || data.error) throw new Error(data.error || "Test mobile alert failed");
       if (devFlags.enableAudioChime) playNotificationChime();
       setBellOpen(false);
+      setSidebarTestMenuOpen(false);
       setNotice(
-        `Mobile sound test scheduled for ${data.scheduledTimeDisplay} (in 3 minutes). Google Calendar on your phone will ring at ${data.scheduledTimeDisplay}.`
+        `Mobile sound test scheduled for ${data.scheduledTimeDisplay} (in 3 minutes). Synced to Google Calendar on iOS & Android.`
       );
-    } catch (err: any) {
-      setError(err.message);
+    } catch (err: unknown) {
+      setError(getErrMsg(err));
     } finally {
       setTestingMobile(false);
     }
@@ -419,9 +558,10 @@ function Dashboard() {
       const data = await parseApiResponse(res);
       if (!res.ok || data.error) throw new Error(data.error || "Test email failed");
       setBellOpen(false);
+      setSidebarTestMenuOpen(false);
       setNotice(`Test email sent immediately to ${data.email}. Check your Gmail inbox.`);
-    } catch (err: any) {
-      setError(err.message);
+    } catch (err: unknown) {
+      setError(getErrMsg(err));
     } finally {
       setTestingEmail(false);
     }
@@ -469,7 +609,7 @@ function Dashboard() {
 
     setCreateModalOpen(false);
     setReminders((prev) => [optimisticItem, ...prev]);
-    setSelectedId(tempId);
+    handleSelectDocument(tempId);
 
     if (storageQuota && capturedFile.size > 0) {
       setStorageQuota((prev) =>
@@ -525,7 +665,7 @@ function Dashboard() {
       } else if (data.triggeredNow) {
         const parts: string[] = [];
         if (capturedMobile) {
-          parts.push(`Google Calendar will ring on your phone at ${data.scheduledTimeDisplay}`);
+          parts.push(`Calendar alert scheduled at ${data.scheduledTimeDisplay} (iOS & Android)`);
         }
         if (capturedEmail) {
           parts.push("email sent to Gmail");
@@ -533,16 +673,16 @@ function Dashboard() {
         setNotice(`Synced. ${parts.join(" and ")}.`);
       } else {
         const parts: string[] = [];
-        if (capturedMobile) parts.push("Mobile Sound");
+        if (capturedMobile) parts.push("Mobile Alert");
         if (capturedEmail) parts.push("Email");
         setNotice(
           `Synced. ${parts.join(" + ")} scheduled for ${data.reminder.remindAt} at 9:00 AM.`
         );
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       setReminders((prev) => prev.filter((item) => item.id !== tempId));
       setSelectedId((curr) => (curr === tempId ? null : curr));
-      setError(err.message);
+      setError(getErrMsg(err));
     } finally {
       URL.revokeObjectURL(localBlobUrl);
     }
@@ -620,20 +760,22 @@ function Dashboard() {
       updateStorageAndCache(data.storageQuota);
       setNotice(
         capturedFile
-          ? "New document uploaded to Drive and synced with mobile Calendar."
-          : "Updated and synced with mobile Calendar."
+          ? "New document uploaded to Drive and synced across your devices."
+          : "Updated and synced across your devices."
       );
-    } catch (err: any) {
+    } catch (err: unknown) {
       updateRemindersAndCache(snapshot);
-      setError(err.message);
+      setError(getErrMsg(err));
     }
   }
 
   async function handleToggleComplete(item: ReminderItem) {
     if (item.syncing) return;
     setError(null);
+    setNotice(null);
     const snapshot = reminders;
     const nextCompleted = !item.completed;
+    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 
     updateRemindersAndCache((prev) =>
       prev.map((r) => (r.id === item.id ? { ...r, completed: nextCompleted } : r))
@@ -643,14 +785,17 @@ function Dashboard() {
       const res = await fetch("/api/reminders", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: item.id, completed: nextCompleted }),
+        body: JSON.stringify({ id: item.id, completed: nextCompleted, timeZone }),
       });
       const data = await parseApiResponse(res);
       if (!res.ok || data.error) throw new Error(data.error);
       updateRemindersAndCache(data.reminders);
-    } catch (err: any) {
+      if (nextCompleted && item.notifyMobile) {
+        setNotice("Marked as renewed. Calendar alert automatically removed from your devices.");
+      }
+    } catch (err: unknown) {
       updateRemindersAndCache(snapshot);
-      setError(err.message);
+      setError(getErrMsg(err));
     }
   }
 
@@ -672,9 +817,9 @@ function Dashboard() {
       if (!res.ok || data.error) throw new Error(data.error);
       updateRemindersAndCache(data.reminders);
       updateStorageAndCache(data.storageQuota);
-    } catch (err: any) {
+    } catch (err: unknown) {
       updateRemindersAndCache(snapshot);
-      setError(err.message);
+      setError(getErrMsg(err));
     }
   }
 
@@ -693,7 +838,7 @@ function Dashboard() {
     reminders.forEach((item) => {
       if (item.completed) {
         completed++;
-      } else if (getDueStatus(item.remindAt, item.expiryDate, false).isOverdue) {
+      } else if (getDueStatus(item.remindAt, item.expiryDate, false, darkMode).isOverdue) {
         overdue++;
       } else {
         upcoming++;
@@ -701,7 +846,7 @@ function Dashboard() {
     });
 
     return { overdue, upcoming, completed, total: reminders.length };
-  }, [reminders]);
+  }, [reminders, darkMode]);
 
   const storageMetrics = useMemo(() => {
     if (!storageQuota) return null;
@@ -733,7 +878,7 @@ function Dashboard() {
     const query = globalSearch.trim().toLowerCase();
     return reminders
       .filter((item) => {
-        const dueInfo = getDueStatus(item.remindAt, item.expiryDate, item.completed);
+        const dueInfo = getDueStatus(item.remindAt, item.expiryDate, item.completed, darkMode);
         if (activeTab === "completed") return item.completed;
         if (activeTab === "overdue") return !item.completed && dueInfo.isOverdue;
         if (activeTab === "upcoming") return !item.completed && !dueInfo.isOverdue;
@@ -748,7 +893,7 @@ function Dashboard() {
         );
       })
       .sort((a, b) => a.remindAt.localeCompare(b.remindAt));
-  }, [reminders, activeTab, globalSearch]);
+  }, [reminders, activeTab, globalSearch, darkMode]);
 
   const selectedItem = useMemo(
     () => reminders.find((r) => r.id === selectedId) || null,
@@ -757,6 +902,7 @@ function Dashboard() {
 
   const showSidebarTestBtn = devFlags.enableTestAlerts && devFlags.showSidebarTestAlert;
   const showHeaderBell = devFlags.enableTestAlerts && devFlags.showHeaderBellDiagnostics;
+  const isTestingAny = testingMobile || testingEmail;
 
   function toggleCheckItem(id: string) {
     setCheckedIds((prev) =>
@@ -777,7 +923,11 @@ function Dashboard() {
 
   if (status === "loading" && !hydratedFromCache.current) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-white">
+      <div
+        className={`min-h-screen flex items-center justify-center ${
+          darkMode ? "bg-slate-950" : "bg-white"
+        }`}
+      >
         <Loader2 className="w-7 h-7 animate-spin text-blue-600" />
       </div>
     );
@@ -785,15 +935,37 @@ function Dashboard() {
 
   if (!session && status === "unauthenticated") {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gradient-to-b from-blue-50/60 via-white to-slate-50 px-4">
-        <div className="max-w-md w-full bg-white rounded-3xl shadow-[0_8px_30px_rgb(15,23,42,0.04)] border border-slate-200/80 p-10 text-center">
+      <div
+        className={`min-h-screen flex items-center justify-center px-4 transition-colors ${
+          darkMode
+            ? "bg-gradient-to-b from-slate-950 via-slate-900 to-slate-950"
+            : "bg-gradient-to-b from-blue-50/60 via-white to-slate-50"
+        }`}
+      >
+        <div
+          className={`max-w-md w-full rounded-3xl border p-8 sm:p-10 text-center transition-colors ${
+            darkMode
+              ? "bg-slate-900 border-slate-800 shadow-2xl"
+              : "bg-white border-slate-200/80 shadow-[0_8px_30px_rgb(15,23,42,0.04)]"
+          }`}
+        >
           <div className="w-12 h-12 rounded-2xl bg-blue-600 text-white flex items-center justify-center mx-auto mb-5 shadow-sm shadow-blue-600/20">
             <FileText className="w-6 h-6" />
           </div>
-          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">DocReminder</h1>
-          <p className="text-slate-500 mt-2.5 text-sm leading-relaxed">
-            Private document directory synced with your Google Drive, Calendar mobile alerts, and
-            Gmail notifications.
+          <h1
+            className={`text-2xl font-semibold tracking-tight ${
+              darkMode ? "text-slate-100" : "text-slate-900"
+            }`}
+          >
+            Document Reminder
+          </h1>
+          <p
+            className={`mt-2.5 text-sm leading-relaxed ${
+              darkMode ? "text-slate-400" : "text-slate-500"
+            }`}
+          >
+            Private document directory synced with your Google Drive, iOS & Android Calendar
+            alerts, and Gmail notifications.
           </p>
           <button
             onClick={() => signIn("google")}
@@ -802,7 +974,7 @@ function Dashboard() {
             Continue with Google
           </button>
           <div className="mt-5 flex items-center justify-center gap-1.5 text-xs text-slate-400">
-            <ShieldCheck className="w-3.5 h-3.5 text-blue-600" />
+            <ShieldCheck className="w-3.5 h-3.5 text-blue-500" />
             <span>Stored directly in your personal Google account</span>
           </div>
         </div>
@@ -811,52 +983,96 @@ function Dashboard() {
   }
 
   return (
-    <div className="min-h-screen md:h-screen md:overflow-hidden flex flex-col bg-white text-slate-900 antialiased">
-      {/* Top Workspace Header */}
-      <header className="h-16 bg-white border-b border-slate-200/80 px-4 sm:px-6 flex items-center justify-between gap-3 sm:gap-4 shrink-0 z-20">
-        {/* Left Brand Identity */}
-        <div className="flex items-center gap-3 shrink-0">
-          <div className="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-xs shadow-blue-600/20">
-            <FileText className="w-5 h-5" />
-          </div>
-          <div className="hidden sm:block">
-            <h1 className="text-[15px] font-bold tracking-tight text-slate-900 leading-tight">
-              DocReminder
-            </h1>
-            <p className="text-[10px] font-semibold tracking-widest uppercase text-slate-400 mt-0.5">
-              RENEWAL DIRECTORY
-            </p>
+    <div
+      className={`h-[100dvh] overflow-hidden flex flex-col antialiased transition-colors duration-200 ${
+        darkMode ? "bg-slate-950 text-slate-100" : "bg-white text-slate-900"
+      }`}
+    >
+      {/* Single-Row Responsive Workspace Header */}
+      <header
+        className={`h-16 border-b px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-4 shrink-0 z-30 transition-colors ${
+          darkMode
+            ? "bg-slate-900 border-slate-800"
+            : "bg-white border-slate-200/80"
+        }`}
+      >
+        {/* Left: Drawer Toggle on Mobile/Tablet + Brand Identity on Desktop */}
+        <div className="flex items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => setSidebarOpen((v) => !v)}
+            aria-label="Toggle directory drawer"
+            className={`lg:hidden w-9 h-9 rounded-xl border flex items-center justify-center transition cursor-pointer shrink-0 ${
+              darkMode
+                ? "border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200"
+                : "border-slate-200/90 bg-white hover:bg-slate-50 text-slate-700"
+            }`}
+          >
+            <Menu className="w-4 h-4" />
+          </button>
+
+          <div
+            onClick={() => setSelectedId(null)}
+            className="hidden lg:flex items-center gap-2.5 cursor-pointer"
+          >
+            <div className="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-sm shadow-blue-600/20 shrink-0">
+              <FileText className="w-5 h-5" />
+            </div>
+            <div>
+              <h1
+                className={`text-[15px] font-bold tracking-tight leading-tight ${
+                  darkMode ? "text-slate-100" : "text-slate-900"
+                }`}
+              >
+                Document Reminder
+              </h1>
+              <p className="text-[10px] font-semibold tracking-widest uppercase text-slate-400 mt-0.5">
+                RENEWAL DIRECTORY
+              </p>
+            </div>
           </div>
         </div>
 
-        {/* Center Unified Search + Filter Pill */}
-        <div className="flex items-center flex-1 max-w-xl mx-1 sm:mx-4">
-          <div className="flex items-center w-full h-10 rounded-xl bg-slate-50/90 border border-slate-200/80 focus-within:bg-white focus-within:border-blue-600 focus-within:ring-3 focus-within:ring-blue-600/10 transition pl-3.5 pr-1">
-            <Search className="w-4 h-4 text-slate-400 shrink-0" />
+        {/* Center: Search & Status Filter Bar */}
+        <div className="flex items-center flex-1 min-w-0 max-w-xl">
+          <div
+            className={`flex items-center w-full h-9 sm:h-10 rounded-xl border focus-within:border-blue-600 focus-within:ring-2 focus-within:ring-blue-600/15 transition pl-3 pr-1 ${
+              darkMode
+                ? "bg-slate-800/90 border-slate-700 focus-within:bg-slate-800"
+                : "bg-slate-100/80 border-slate-200/80 focus-within:bg-white"
+            }`}
+          >
+            <Search className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-slate-400 shrink-0" />
             <input
               type="text"
-              placeholder="Search documents & notes..."
+              placeholder="Search documents..."
               value={globalSearch}
               onChange={(e) => setGlobalSearch(e.target.value)}
-              className="w-full bg-transparent px-3 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none"
+              className={`w-full min-w-0 bg-transparent px-2 text-base sm:text-xs placeholder:text-slate-400 focus:outline-none ${
+                darkMode ? "text-slate-100" : "text-slate-900"
+              }`}
             />
             {globalSearch && (
               <button
                 onClick={() => setGlobalSearch("")}
-                className="p-1 text-slate-400 hover:text-slate-600 cursor-pointer"
+                className="p-1 text-slate-400 hover:text-slate-600 cursor-pointer shrink-0"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
             )}
-            <div className="relative shrink-0">
+            <div className="hidden sm:block relative shrink-0">
               <select
                 value={activeTab}
                 onChange={(e) => setActiveTab(e.target.value as FilterTab)}
                 aria-label="Filter status"
-                className="appearance-none h-8 pl-3 pr-7 rounded-lg bg-white border border-slate-200/90 text-xs font-medium text-slate-700 hover:border-blue-300 focus:outline-none cursor-pointer"
+                className={`appearance-none h-8 pl-2.5 pr-7 rounded-lg border text-xs font-medium hover:border-blue-400 focus:outline-none cursor-pointer ${
+                  darkMode
+                    ? "bg-slate-900 border-slate-700 text-slate-200"
+                    : "bg-white border-slate-200/90 text-slate-700"
+                }`}
               >
                 <option value="all">All ({stats.total})</option>
-                <option value="overdue">Due / Expired ({stats.overdue})</option>
+                <option value="overdue">Due ({stats.overdue})</option>
                 <option value="upcoming">Upcoming ({stats.upcoming})</option>
                 <option value="completed">Renewed ({stats.completed})</option>
               </select>
@@ -865,88 +1081,172 @@ function Dashboard() {
           </div>
         </div>
 
-        {/* Right Account + Conditional Alert Diagnostics Bell */}
-        <div className="flex items-center gap-2.5 shrink-0">
+        {/* Right: Single Upload Button, Night Mode Toggle, Sign Out & Alert Bell */}
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 relative">
+          <button
+            type="button"
+            onClick={() => setCreateModalOpen(true)}
+            className="inline-flex items-center justify-center gap-1.5 h-9 px-2.5 sm:px-3.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold tracking-wide transition shadow-sm shadow-blue-600/15 cursor-pointer"
+          >
+            <Upload className="w-3.5 h-3.5" />
+            <span>Upload</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={toggleDarkMode}
+            title={darkMode ? "Switch to Light Mode" : "Switch to Night Mode"}
+            aria-label="Toggle night mode"
+            className={`w-9 h-9 rounded-xl border flex items-center justify-center transition cursor-pointer ${
+              darkMode
+                ? "border-slate-700 bg-slate-800 hover:bg-slate-700 text-amber-400"
+                : "border-slate-200/90 bg-white hover:bg-slate-50 text-slate-600"
+            }`}
+          >
+            {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+          </button>
+
           <button
             onClick={() => signOut()}
-            title={`Signed in as ${session?.user?.email || ""}`}
-            className="inline-flex items-center gap-1.5 h-9 px-3 sm:px-3.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold tracking-wide transition shadow-xs shadow-blue-600/15 cursor-pointer"
+            title={`Sign out (${session?.user?.email || ""})`}
+            className={`inline-flex items-center justify-center gap-1.5 w-9 sm:w-auto h-9 sm:px-3 rounded-xl border text-xs font-semibold tracking-wide transition cursor-pointer ${
+              darkMode
+                ? "border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200"
+                : "border-slate-200/90 bg-white hover:bg-slate-50 text-slate-700"
+            }`}
           >
             <LogOut className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">SIGN OUT</span>
           </button>
 
           {showHeaderBell && (
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setBellOpen((v) => !v)}
-                title="Test Mobile & Email Alerts"
-                className="w-9 h-9 rounded-full bg-blue-600 hover:bg-blue-700 text-white flex items-center justify-center shadow-xs shadow-blue-600/20 transition cursor-pointer relative"
-              >
-                <Bell className="w-4 h-4" />
-                {stats.overdue > 0 && (
-                  <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-rose-500 ring-2 ring-white" />
-                )}
-              </button>
-
-              {bellOpen && (
-                <div className="absolute right-0 mt-2 w-72 bg-white rounded-2xl border border-slate-200/90 shadow-xl p-4 z-50 space-y-3">
-                  <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
-                    <div>
-                      <p className="text-xs font-semibold text-slate-900">Alert Diagnostics</p>
-                      <p className="text-[11px] text-slate-400 truncate max-w-[190px]">
-                        {session?.user?.email}
-                      </p>
-                    </div>
-                    <button
-                      onClick={() => setBellOpen(false)}
-                      className="p-1 rounded-lg text-slate-400 hover:text-slate-700 cursor-pointer"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-
-                  <div className="space-y-2">
-                    <button
-                      type="button"
-                      onClick={handleTestMobile}
-                      disabled={testingMobile}
-                      className="w-full flex items-center justify-between px-3 py-2 rounded-xl border border-slate-200 hover:border-blue-200 hover:bg-blue-50/50 text-xs font-medium text-slate-700 transition cursor-pointer"
-                    >
-                      <span className="flex items-center gap-2">
-                        <Smartphone className="w-3.5 h-3.5 text-blue-600" />
-                        {testingMobile ? "Scheduling..." : "Test Mobile Sound"}
-                      </span>
-                      <span className="text-[10px] text-blue-600 font-semibold">3 min</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={handleTestEmail}
-                      disabled={testingEmail}
-                      className="w-full flex items-center justify-between px-3 py-2 rounded-xl border border-slate-200 hover:border-blue-200 hover:bg-blue-50/50 text-xs font-medium text-slate-700 transition cursor-pointer"
-                    >
-                      <span className="flex items-center gap-2">
-                        <Mail className="w-3.5 h-3.5 text-blue-600" />
-                        {testingEmail ? "Sending..." : "Test Gmail Alert"}
-                      </span>
-                      <span className="text-[10px] text-blue-600 font-semibold">Instant</span>
-                    </button>
-                  </div>
-                </div>
+            <button
+              type="button"
+              onClick={() => setBellOpen((v) => !v)}
+              title="Test Mobile & Email Alerts"
+              className="w-9 h-9 rounded-full bg-blue-600 hover:bg-blue-700 text-white flex items-center justify-center shadow-sm shadow-blue-600/20 transition cursor-pointer relative"
+            >
+              <Bell className="w-4 h-4" />
+              {stats.overdue > 0 && (
+                <span
+                  className={`absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-rose-500 ring-2 ${
+                    darkMode ? "ring-slate-900" : "ring-white"
+                  }`}
+                />
               )}
+            </button>
+          )}
+
+          {showHeaderBell && bellOpen && (
+            <div
+              className={`absolute right-0 top-11 w-[calc(100vw-1.5rem)] max-w-xs rounded-2xl border shadow-xl p-4 z-50 space-y-3 ${
+                darkMode
+                  ? "bg-slate-900 border-slate-700"
+                  : "bg-white border-slate-200/90"
+              }`}
+            >
+              <div
+                className={`flex items-center justify-between border-b pb-2.5 ${
+                  darkMode ? "border-slate-800" : "border-slate-100"
+                }`}
+              >
+                <div className="min-w-0">
+                  <p
+                    className={`text-xs font-semibold ${
+                      darkMode ? "text-slate-100" : "text-slate-900"
+                    }`}
+                  >
+                    Alert Diagnostics
+                  </p>
+                  <p className="text-[11px] text-slate-400 truncate">
+                    {session?.user?.email}
+                  </p>
+                </div>
+                <button
+                  onClick={() => setBellOpen(false)}
+                  className={`p-1 rounded-lg cursor-pointer shrink-0 ${
+                    darkMode
+                      ? "text-slate-400 hover:text-slate-200"
+                      : "text-slate-400 hover:text-slate-700"
+                  }`}
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  onClick={handleTestMobile}
+                  disabled={testingMobile}
+                  className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl border text-xs font-medium transition cursor-pointer ${
+                    darkMode
+                      ? "border-slate-700 hover:border-blue-500/50 hover:bg-blue-950/40 text-slate-200"
+                      : "border-slate-200 hover:border-blue-200 hover:bg-blue-50/50 text-slate-700"
+                  }`}
+                >
+                  <span className="flex items-center gap-2">
+                    <Smartphone className="w-3.5 h-3.5 text-blue-500" />
+                    {testingMobile ? "Scheduling..." : "Test iOS & Android Alert"}
+                  </span>
+                  <span className="text-[10px] text-blue-500 font-semibold">3 min</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleTestEmail}
+                  disabled={testingEmail}
+                  className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl border text-xs font-medium transition cursor-pointer ${
+                    darkMode
+                      ? "border-slate-700 hover:border-blue-500/50 hover:bg-blue-950/40 text-slate-200"
+                      : "border-slate-200 hover:border-blue-200 hover:bg-blue-50/50 text-slate-700"
+                  }`}
+                >
+                  <span className="flex items-center gap-2">
+                    <Mail className="w-3.5 h-3.5 text-blue-500" />
+                    {testingEmail ? "Sending..." : "Test Gmail Alert"}
+                  </span>
+                  <span className="text-[10px] text-blue-500 font-semibold">Instant</span>
+                </button>
+              </div>
+
+              <p
+                className={`text-[10px] text-slate-400 leading-relaxed pt-1 border-t ${
+                  darkMode ? "border-slate-800" : "border-slate-100"
+                }`}
+              >
+                Syncs via Google Calendar to iPhone, iPad (Apple Calendar / Google Calendar), and
+                Android.
+              </p>
             </div>
           )}
         </div>
       </header>
 
-      {/* Main Split Workspace */}
-      <div className="flex-1 flex flex-col md:flex-row overflow-hidden">
-        {/* Left Directory Sidebar */}
-        <aside className="w-full md:w-80 lg:w-[330px] bg-white border-b md:border-b-0 md:border-r border-slate-200/80 flex flex-col shrink-0">
+      {/* Main Split Workspace (Slide-Over Drawer on Mobile/Tablet, Fixed Sidebar on Desktop) */}
+      <div className="flex-1 flex overflow-hidden relative">
+        {/* Mobile & Tablet Backdrop */}
+        {sidebarOpen && (
+          <div
+            onClick={() => setSidebarOpen(false)}
+            className="lg:hidden fixed inset-0 top-16 bg-slate-900/40 backdrop-blur-sm z-20"
+          />
+        )}
+
+        {/* Directory Sidebar Drawer */}
+        <aside
+          className={`fixed lg:static inset-y-0 top-16 lg:top-0 left-0 z-20 w-[85%] max-w-[340px] lg:w-[340px] border-r flex flex-col shrink-0 shadow-xl lg:shadow-none transition-all duration-200 ease-out ${
+            darkMode
+              ? "bg-slate-900 border-slate-800"
+              : "bg-white border-slate-200/80"
+          } ${sidebarOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"}`}
+        >
           {/* Sidebar Top Controls */}
-          <div className="p-4 space-y-3 border-b border-slate-100">
+          <div
+            className={`p-4 space-y-3 border-b ${
+              darkMode ? "border-slate-800" : "border-slate-100"
+            }`}
+          >
             <div className="flex items-center justify-between">
               <span className="text-[10px] font-bold tracking-wider uppercase text-slate-400">
                 WORKSPACE ACTIONS
@@ -955,72 +1255,171 @@ function Dashboard() {
                 <button
                   type="button"
                   onClick={handleSelectAllToggle}
-                  className="px-2 py-0.5 rounded-md bg-slate-100 hover:bg-slate-200/80 text-[10px] font-semibold tracking-wide uppercase text-slate-600 transition cursor-pointer"
+                  className={`px-2.5 py-1 rounded-md text-[10px] font-semibold tracking-wide uppercase transition cursor-pointer ${
+                    darkMode
+                      ? "bg-slate-800 hover:bg-slate-700 text-slate-300"
+                      : "bg-slate-100 hover:bg-slate-200/80 text-slate-600"
+                  }`}
                 >
                   {checkedIds.length > 0 && checkedIds.length === filteredReminders.length
                     ? "DESELECT"
                     : "SELECT ALL"}
                 </button>
-                <span className="px-2 py-0.5 rounded-md bg-blue-50 text-[10px] font-semibold tracking-wide uppercase text-blue-600">
+                <span
+                  className={`px-2.5 py-1 rounded-md text-[10px] font-semibold tracking-wide uppercase ${
+                    darkMode
+                      ? "bg-blue-950/70 text-blue-400"
+                      : "bg-blue-50 text-blue-600"
+                  }`}
+                >
                   {activeTab === "all" ? "ROOT DIR" : activeTab}
                 </span>
               </div>
             </div>
 
-            {/* Action Buttons (Adapts automatically when Test Alert is disabled) */}
+            {/* Drawer Action Row with Mini Test Alert Dropdown */}
             {checkedIds.length > 0 ? (
-              <div className="grid grid-cols-2 gap-2.5">
-                <button
-                  type="button"
-                  onClick={handleBulkDelete}
-                  className="h-9 px-3 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  Delete ({checkedIds.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setCreateModalOpen(true)}
-                  className="h-9 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 shadow-xs shadow-blue-600/15 transition cursor-pointer"
-                >
-                  <Upload className="w-3.5 h-3.5" />
-                  Upload
-                </button>
-              </div>
-            ) : showSidebarTestBtn ? (
-              <div className="grid grid-cols-2 gap-2.5">
-                <button
-                  type="button"
-                  onClick={handleTestMobile}
-                  disabled={testingMobile}
-                  className="h-9 px-3 rounded-xl border border-slate-200/90 bg-white hover:bg-blue-50/50 hover:border-blue-200 text-slate-700 hover:text-blue-700 text-xs font-medium flex items-center justify-center gap-1.5 transition cursor-pointer"
-                >
-                  <BellRing className="w-3.5 h-3.5 text-blue-600" />
-                  {testingMobile ? "Syncing..." : "Test Alert"}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setCreateModalOpen(true)}
-                  className="h-9 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 shadow-xs shadow-blue-600/15 transition cursor-pointer"
-                >
-                  <Upload className="w-3.5 h-3.5" />
-                  Upload
-                </button>
-              </div>
-            ) : (
               <button
                 type="button"
-                onClick={() => setCreateModalOpen(true)}
-                className="w-full h-9 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 shadow-xs shadow-blue-600/15 transition cursor-pointer"
+                onClick={handleBulkDelete}
+                className={`w-full h-9 px-3 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                  darkMode
+                    ? "border-rose-800/80 bg-rose-950/60 hover:bg-rose-950 text-rose-300"
+                    : "border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700"
+                }`}
               >
-                <Upload className="w-3.5 h-3.5" />
-                Upload Document
+                <Trash2 className="w-3.5 h-3.5" />
+                Delete ({checkedIds.length})
               </button>
-            )}
+            ) : showSidebarTestBtn ? (
+              <div ref={sidebarTestDropdownRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => setSidebarTestMenuOpen((prev) => !prev)}
+                  disabled={isTestingAny}
+                  className={`w-full h-9 px-3 rounded-xl border text-xs font-medium flex items-center justify-between transition cursor-pointer disabled:opacity-60 ${
+                    darkMode
+                      ? "border-slate-700 bg-slate-800 hover:bg-slate-700/80 hover:border-blue-500/50 text-slate-200"
+                      : "border-slate-200/90 bg-white hover:bg-blue-50/50 hover:border-blue-200 text-slate-700 hover:text-blue-700"
+                  }`}
+                >
+                  <span className="w-3.5" />
+                  <span className="flex items-center gap-1.5">
+                    <BellRing className="w-3.5 h-3.5 text-blue-500" />
+                    {testingMobile
+                      ? "Scheduling Mobile..."
+                      : testingEmail
+                        ? "Sending Mail..."
+                        : "Test Alert"}
+                  </span>
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 text-slate-400 transition-transform duration-150 ${
+                      sidebarTestMenuOpen ? "rotate-180" : ""
+                    }`}
+                  />
+                </button>
+
+                {sidebarTestMenuOpen && (
+                  <div
+                    className={`absolute left-0 right-0 top-10.5 rounded-xl border shadow-lg p-1.5 z-40 space-y-1 ${
+                      darkMode
+                        ? "bg-slate-800 border-slate-700"
+                        : "bg-white border-slate-200/90"
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={handleTestMobile}
+                      disabled={isTestingAny}
+                      className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-medium transition cursor-pointer ${
+                        darkMode
+                          ? "text-slate-200 hover:bg-blue-950/60 hover:text-blue-300"
+                          : "text-slate-700 hover:bg-blue-50 hover:text-blue-700"
+                      }`}
+                    >
+                      <span className="flex items-center gap-2">
+                        <Smartphone className="w-3.5 h-3.5 text-blue-500" />
+                        Mobile Alert
+                      </span>
+                      <span className="text-[10px] font-semibold text-blue-500">3 min</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleTestEmail}
+                      disabled={isTestingAny}
+                      className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-medium transition cursor-pointer ${
+                        darkMode
+                          ? "text-slate-200 hover:bg-blue-950/60 hover:text-blue-300"
+                          : "text-slate-700 hover:bg-blue-50 hover:text-blue-700"
+                      }`}
+                    >
+                      <span className="flex items-center gap-2">
+                        <Mail className="w-3.5 h-3.5 text-blue-500" />
+                        Mail Alert
+                      </span>
+                      <span className="text-[10px] font-semibold text-blue-500">Instant</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : null}
+
+            {/* Local Filter Box inside Drawer */}
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                placeholder="Filter files locally..."
+                value={globalSearch}
+                onChange={(e) => setGlobalSearch(e.target.value)}
+                className={`w-full h-8 rounded-lg border border-transparent focus:border-blue-600 pl-8 pr-7 text-base sm:text-xs placeholder:text-slate-400 focus:outline-none transition ${
+                  darkMode
+                    ? "bg-slate-800/90 focus:bg-slate-800 text-slate-100"
+                    : "bg-slate-100/80 focus:bg-white text-slate-800"
+                }`}
+              />
+              {globalSearch && (
+                <button
+                  type="button"
+                  onClick={() => setGlobalSearch("")}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+
+            {/* Compact Mobile Status Tabs */}
+            <div className="flex sm:hidden items-center gap-1 pt-0.5">
+              {(
+                [
+                  { id: "all", label: "All", count: stats.total },
+                  { id: "overdue", label: "Due", count: stats.overdue },
+                  { id: "upcoming", label: "Soon", count: stats.upcoming },
+                  { id: "completed", label: "Done", count: stats.completed },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`flex-1 py-1 px-1.5 rounded-lg text-[10px] font-semibold transition cursor-pointer ${
+                    activeTab === tab.id
+                      ? "bg-blue-600 text-white"
+                      : darkMode
+                        ? "bg-slate-800 text-slate-300 hover:bg-slate-700"
+                        : "bg-slate-100 text-slate-600 hover:bg-slate-200/70"
+                  }`}
+                >
+                  {tab.label} ({tab.count})
+                </button>
+              ))}
+            </div>
           </div>
 
           {/* Scrollable Directory File List */}
-          <div className="flex-1 overflow-y-auto p-2.5 space-y-1 max-h-72 md:max-h-none">
+          <div className="flex-1 overflow-y-auto p-2.5 space-y-1">
             {initialLoading ? (
               <div className="py-12 text-center">
                 <Loader2 className="w-5 h-5 animate-spin text-blue-600 mx-auto" />
@@ -1028,25 +1427,40 @@ function Dashboard() {
               </div>
             ) : filteredReminders.length === 0 ? (
               <div className="py-12 px-4 text-center">
-                <p className="text-xs font-medium text-slate-500">No documents in view</p>
+                <p
+                  className={`text-xs font-medium ${
+                    darkMode ? "text-slate-300" : "text-slate-500"
+                  }`}
+                >
+                  No documents in view
+                </p>
                 <p className="text-[11px] text-slate-400 mt-1">
-                  Click Upload above to add your first document.
+                  Click Upload in the top bar to add your first document.
                 </p>
               </div>
             ) : (
               filteredReminders.map((item) => {
-                const due = getDueStatus(item.remindAt, item.expiryDate, item.completed);
+                const due = getDueStatus(
+                  item.remindAt,
+                  item.expiryDate,
+                  item.completed,
+                  darkMode
+                );
                 const isSelected = selectedId === item.id;
                 const isChecked = checkedIds.includes(item.id);
 
                 return (
                   <div
                     key={item.id}
-                    onClick={() => setSelectedId(item.id)}
+                    onClick={() => handleSelectDocument(item.id)}
                     className={`group flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-xl border transition cursor-pointer ${
                       isSelected
-                        ? "bg-blue-50/80 border-blue-200/90 text-blue-950"
-                        : "bg-white border-transparent hover:bg-slate-50/90 text-slate-700"
+                        ? darkMode
+                          ? "bg-blue-950/60 border-blue-800/80 text-blue-100"
+                          : "bg-blue-50/80 border-blue-200/80 text-blue-950"
+                        : darkMode
+                          ? "bg-transparent border-transparent hover:bg-slate-800/70 text-slate-200"
+                          : "bg-white border-transparent hover:bg-slate-50/90 text-slate-700"
                     }`}
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
@@ -1059,7 +1473,9 @@ function Dashboard() {
                         className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 transition cursor-pointer ${
                           isChecked
                             ? "bg-blue-600 border-blue-600 text-white"
-                            : "border-slate-300 bg-white group-hover:border-blue-400"
+                            : darkMode
+                              ? "border-slate-600 bg-slate-800 group-hover:border-blue-400"
+                              : "border-slate-300 bg-white group-hover:border-blue-400"
                         }`}
                       >
                         {isChecked && <Check className="w-2.5 h-2.5 stroke-[3]" />}
@@ -1067,19 +1483,23 @@ function Dashboard() {
 
                       <FileText
                         className={`w-4 h-4 shrink-0 ${
-                          isSelected ? "text-blue-600" : "text-slate-400"
+                          isSelected ? "text-blue-500" : "text-slate-400"
                         }`}
                       />
 
                       <div className="min-w-0">
                         <p
-                          className={`text-xs font-medium truncate ${
-                            item.completed ? "line-through text-slate-400" : ""
+                          className={`text-xs font-semibold truncate ${
+                            item.completed
+                              ? "line-through text-slate-400"
+                              : darkMode
+                                ? "text-blue-400"
+                                : "text-blue-700"
                           }`}
                         >
                           {item.title}
                         </p>
-                        <p className="text-[10px] text-slate-400 truncate tabular-nums">
+                        <p className="text-[10px] text-slate-400 truncate tabular-nums mt-0.5">
                           {item.syncing ? "Syncing..." : `Exp: ${item.expiryDate}`}
                         </p>
                       </div>
@@ -1087,7 +1507,7 @@ function Dashboard() {
 
                     <div className="flex items-center gap-1.5 shrink-0">
                       {item.syncing ? (
-                        <Loader2 className="w-3 h-3 animate-spin text-blue-600" />
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-500" />
                       ) : (
                         <span
                           title={due.label}
@@ -1103,20 +1523,44 @@ function Dashboard() {
 
           {/* Pinned Bottom Storage Sync Footer */}
           {devFlags.showStorageSync && (
-            <div className="p-4 bg-white border-t border-slate-200/80 shrink-0">
+            <div
+              className={`p-4 border-t shrink-0 transition-colors ${
+                darkMode
+                  ? "bg-slate-900 border-slate-800"
+                  : "bg-white border-slate-200/80"
+              }`}
+            >
               <div className="flex items-center justify-between text-xs mb-2">
-                <div className="flex items-center gap-2 font-medium text-slate-700">
-                  <div className="w-6 h-6 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center">
+                <div
+                  className={`flex items-center gap-2 font-medium ${
+                    darkMode ? "text-slate-200" : "text-slate-700"
+                  }`}
+                >
+                  <div
+                    className={`w-6 h-6 rounded-lg flex items-center justify-center ${
+                      darkMode
+                        ? "bg-blue-950/70 text-blue-400"
+                        : "bg-blue-50 text-blue-600"
+                    }`}
+                  >
                     <HardDrive className="w-3.5 h-3.5" />
                   </div>
                   <span>Storage Sync</span>
                 </div>
-                <span className="text-[11px] font-semibold text-slate-700 tabular-nums">
+                <span
+                  className={`text-[11px] font-semibold tabular-nums ${
+                    darkMode ? "text-slate-200" : "text-slate-700"
+                  }`}
+                >
                   {storageMetrics ? storageMetrics.summaryText : "Loading..."}
                 </span>
               </div>
 
-              <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+              <div
+                className={`w-full h-1.5 rounded-full overflow-hidden ${
+                  darkMode ? "bg-slate-800" : "bg-slate-100"
+                }`}
+              >
                 <div
                   className={`h-full rounded-full transition-all duration-300 ${
                     storageMetrics ? storageMetrics.barColor : "bg-blue-600"
@@ -1137,19 +1581,29 @@ function Dashboard() {
         </aside>
 
         {/* Right Workspace Canvas */}
-        <main className="flex-1 bg-[#F8FAFC]/60 flex flex-col overflow-y-auto relative">
+        <main
+          className={`flex-1 flex flex-col overflow-y-auto relative transition-colors ${
+            darkMode ? "bg-slate-950" : "bg-[#F8FAFC]/60"
+          }`}
+        >
           {/* Status / Error Toast Strip */}
           {(error || notice) && (
-            <div className="px-6 pt-4 space-y-2 shrink-0">
+            <div className="px-4 sm:px-6 pt-4 space-y-2 shrink-0">
               {error && (
-                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200/80 text-rose-700 text-xs font-medium flex items-center justify-between gap-2">
+                <div
+                  className={`p-3 rounded-xl border text-xs font-medium flex items-center justify-between gap-2 ${
+                    darkMode
+                      ? "bg-rose-950/70 border-rose-800/80 text-rose-200"
+                      : "bg-rose-50 border-rose-200/80 text-rose-700"
+                  }`}
+                >
                   <span className="flex items-center gap-2">
                     <AlertCircle className="w-4 h-4 shrink-0" />
                     {error}
                   </span>
                   <button
                     onClick={() => setError(null)}
-                    className="text-rose-500 hover:text-rose-700 cursor-pointer"
+                    className="text-rose-400 hover:text-rose-300 cursor-pointer shrink-0"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -1157,14 +1611,20 @@ function Dashboard() {
               )}
 
               {notice && (
-                <div className="p-3 rounded-xl bg-blue-50 border border-blue-200/80 text-blue-900 text-xs font-medium flex items-center justify-between gap-2">
+                <div
+                  className={`p-3 rounded-xl border text-xs font-medium flex items-center justify-between gap-2 ${
+                    darkMode
+                      ? "bg-blue-950/70 border-blue-800/80 text-blue-200"
+                      : "bg-blue-50 border-blue-200/80 text-blue-900"
+                  }`}
+                >
                   <span className="flex items-center gap-2">
-                    <Volume2 className="w-4 h-4 text-blue-600 shrink-0" />
+                    <Volume2 className="w-4 h-4 text-blue-500 shrink-0" />
                     {notice}
                   </span>
                   <button
                     onClick={() => setNotice(null)}
-                    className="text-blue-500 hover:text-blue-700 cursor-pointer"
+                    className="text-blue-400 hover:text-blue-300 cursor-pointer shrink-0"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -1175,59 +1635,103 @@ function Dashboard() {
 
           {!selectedItem ? (
             /* Empty State Center Canvas */
-            <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
-              <div className="w-16 h-16 rounded-2xl bg-white border border-slate-200/80 shadow-2xs flex items-center justify-center text-slate-400 mb-4">
-                <FilePlus2 className="w-7 h-7 text-blue-600/80" />
-              </div>
-              <h2 className="text-lg font-semibold tracking-tight text-slate-900">
+            <div className="flex-1 flex flex-col items-center justify-center p-6 sm:p-8 text-center">
+              <button
+                type="button"
+                onClick={() => setSidebarOpen(true)}
+                aria-label="Open directory drawer"
+                className={`w-16 h-16 rounded-2xl border shadow-xs flex items-center justify-center mb-4 hover:border-blue-400 transition cursor-pointer lg:cursor-default ${
+                  darkMode
+                    ? "bg-slate-900 border-slate-800 text-slate-400"
+                    : "bg-white border-slate-200/80 text-slate-400"
+                }`}
+              >
+                <FilePlus2 className="w-7 h-7 text-blue-500" />
+              </button>
+              <h2
+                className={`text-lg font-semibold tracking-tight ${
+                  darkMode ? "text-slate-100" : "text-slate-900"
+                }`}
+              >
                 Select a document
               </h2>
-              <p className="text-xs text-slate-500 max-w-xs mt-1.5 leading-relaxed">
+              <p className="text-xs text-slate-400 max-w-xs mt-1.5 leading-relaxed">
                 Choose a file from the directory tree to preview it securely and manage renewal
                 alerts.
               </p>
 
-              <button
-                type="button"
-                onClick={() => setCreateModalOpen(true)}
-                className="mt-6 inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-xs shadow-blue-600/15 transition cursor-pointer"
-              >
-                <Upload className="w-3.5 h-3.5" />
-                Upload New Document
-              </button>
-
-              {/* Subtle Workspace Summary Strip */}
-              <div className="mt-8 flex flex-wrap items-center justify-center gap-3 text-[11px] text-slate-500">
-                <span className="px-3 py-1 rounded-full bg-white border border-slate-200/80 tabular-nums">
-                  <strong className="text-slate-800">{stats.total}</strong> Total
+              <div className="mt-7 flex flex-wrap items-center justify-center gap-2.5 text-[11px] text-slate-400">
+                <span
+                  className={`px-3 py-1 rounded-full border tabular-nums ${
+                    darkMode
+                      ? "bg-slate-900 border-slate-800"
+                      : "bg-white border-slate-200/80"
+                  }`}
+                >
+                  <strong className={darkMode ? "text-slate-200" : "text-slate-800"}>
+                    {stats.total}
+                  </strong>{" "}
+                  Total
                 </span>
-                <span className="px-3 py-1 rounded-full bg-white border border-slate-200/80 tabular-nums">
-                  <strong className="text-rose-600">{stats.overdue}</strong> Due / Expired
+                <span
+                  className={`px-3 py-1 rounded-full border tabular-nums ${
+                    darkMode
+                      ? "bg-slate-900 border-slate-800"
+                      : "bg-white border-slate-200/80"
+                  }`}
+                >
+                  <strong className="text-rose-500">{stats.overdue}</strong> Due / Expired
                 </span>
-                <span className="px-3 py-1 rounded-full bg-white border border-slate-200/80 tabular-nums">
-                  <strong className="text-blue-600">{stats.upcoming}</strong> Upcoming
+                <span
+                  className={`px-3 py-1 rounded-full border tabular-nums ${
+                    darkMode
+                      ? "bg-slate-900 border-slate-800"
+                      : "bg-white border-slate-200/80"
+                  }`}
+                >
+                  <strong className="text-blue-500">{stats.upcoming}</strong> Upcoming
                 </span>
-                <span className="px-3 py-1 rounded-full bg-white border border-slate-200/80 tabular-nums">
-                  <strong className="text-slate-700">{stats.completed}</strong> Renewed
+                <span
+                  className={`px-3 py-1 rounded-full border tabular-nums ${
+                    darkMode
+                      ? "bg-slate-900 border-slate-800"
+                      : "bg-white border-slate-200/80"
+                  }`}
+                >
+                  <strong className={darkMode ? "text-slate-300" : "text-slate-700"}>
+                    {stats.completed}
+                  </strong>{" "}
+                  Renewed
                 </span>
               </div>
             </div>
           ) : (
             /* Selected Document Workspace View */
-            <div className="flex-1 flex flex-col p-6 space-y-5">
+            <div className="flex-1 flex flex-col p-4 sm:p-6 space-y-4 sm:space-y-5">
               {/* Document Header Bar */}
-              <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-2xs space-y-4">
-                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                  <div className="space-y-1">
-                    <div className="flex flex-wrap items-center gap-2.5">
-                      <h2 className="text-lg font-semibold tracking-tight text-slate-900">
+              <div
+                className={`rounded-2xl border p-4 sm:p-5 shadow-xs space-y-4 ${
+                  darkMode
+                    ? "bg-slate-900 border-slate-800"
+                    : "bg-white border-slate-200/80"
+                }`}
+              >
+                <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2
+                        className={`text-base sm:text-lg font-semibold tracking-tight break-words ${
+                          darkMode ? "text-slate-100" : "text-slate-900"
+                        }`}
+                      >
                         {selectedItem.title}
                       </h2>
                       {(() => {
                         const due = getDueStatus(
                           selectedItem.remindAt,
                           selectedItem.expiryDate,
-                          selectedItem.completed
+                          selectedItem.completed,
+                          darkMode
                         );
                         return (
                           <span
@@ -1238,13 +1742,19 @@ function Dashboard() {
                         );
                       })()}
                       {selectedItem.syncing && (
-                        <span className="inline-flex items-center gap-1 text-[11px] px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-100">
+                        <span
+                          className={`inline-flex items-center gap-1 text-[11px] px-2.5 py-0.5 rounded-full border ${
+                            darkMode
+                              ? "bg-blue-950/60 text-blue-300 border-blue-800"
+                              : "bg-blue-50 text-blue-700 border-blue-100"
+                          }`}
+                        >
                           <Loader2 className="w-3 h-3 animate-spin" />
                           Syncing to Drive...
                         </span>
                       )}
                     </div>
-                    <p className="text-xs text-slate-400">{selectedItem.fileName}</p>
+                    <p className="text-xs text-slate-400 truncate">{selectedItem.fileName}</p>
                   </div>
 
                   {/* Action Toolbar */}
@@ -1253,10 +1763,12 @@ function Dashboard() {
                       type="button"
                       onClick={() => handleToggleComplete(selectedItem)}
                       disabled={selectedItem.syncing}
-                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border transition cursor-pointer disabled:opacity-40 ${
+                      className={`inline-flex items-center gap-1.5 px-3 py-2 sm:py-1.5 rounded-xl text-xs font-medium border transition cursor-pointer disabled:opacity-40 ${
                         selectedItem.completed
                           ? "bg-blue-600 border-blue-600 text-white"
-                          : "bg-white border-slate-200 text-slate-700 hover:border-blue-200 hover:bg-blue-50/50"
+                          : darkMode
+                            ? "bg-slate-800 border-slate-700 text-slate-200 hover:border-blue-500/50 hover:bg-blue-950/40"
+                            : "bg-white border-slate-200 text-slate-700 hover:border-blue-200 hover:bg-blue-50/50"
                       }`}
                     >
                       <Check className="w-3.5 h-3.5" />
@@ -1267,7 +1779,11 @@ function Dashboard() {
                       type="button"
                       onClick={() => openEditModal(selectedItem)}
                       disabled={selectedItem.syncing}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-slate-200 hover:border-blue-200 hover:bg-blue-50/50 text-xs font-medium text-slate-700 hover:text-blue-700 transition cursor-pointer disabled:opacity-40"
+                      className={`inline-flex items-center gap-1.5 px-3 py-2 sm:py-1.5 rounded-xl border text-xs font-medium transition cursor-pointer disabled:opacity-40 ${
+                        darkMode
+                          ? "bg-slate-800 border-slate-700 hover:border-blue-500/50 hover:bg-blue-950/40 text-slate-200"
+                          : "bg-white border-slate-200 hover:border-blue-200 hover:bg-blue-50/50 text-slate-700 hover:text-blue-700"
+                      }`}
                     >
                       <RefreshCw className="w-3.5 h-3.5" />
                       Reupload / Edit
@@ -1277,11 +1793,31 @@ function Dashboard() {
                       href={selectedItem.webViewLink}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100/80 border border-blue-100 text-xs font-medium text-blue-700 transition"
+                      className={`inline-flex items-center gap-1 px-3 py-2 sm:py-1.5 rounded-xl border text-xs font-medium transition ${
+                        darkMode
+                          ? "bg-blue-950/60 hover:bg-blue-950 border-blue-800/80 text-blue-300"
+                          : "bg-blue-50 hover:bg-blue-100/80 border-blue-100 text-blue-700"
+                      }`}
                     >
                       Open Drive
                       <ArrowUpRight className="w-3.5 h-3.5" />
                     </a>
+
+                    {!selectedItem.completed && selectedItem.notifyMobile && (
+                      <button
+                        type="button"
+                        onClick={() => downloadAppleCalendarIcs(selectedItem)}
+                        title="Add directly to Apple Calendar (iPhone / iPad / Mac)"
+                        className={`inline-flex items-center gap-1.5 px-3 py-2 sm:py-1.5 rounded-xl border text-xs font-medium transition cursor-pointer ${
+                          darkMode
+                            ? "bg-slate-800 border-slate-700 hover:border-blue-500/50 hover:bg-blue-950/40 text-slate-200"
+                            : "bg-white border-slate-200 hover:border-blue-200 hover:bg-blue-50/50 text-slate-700 hover:text-blue-700"
+                        }`}
+                      >
+                        <CalendarPlus className="w-3.5 h-3.5 text-blue-500" />
+                        Apple .ics
+                      </button>
+                    )}
 
                     {selectedItem.calendarEventLink && (
                       <a
@@ -1289,7 +1825,11 @@ function Dashboard() {
                         target="_blank"
                         rel="noopener noreferrer"
                         title="Open in Google Calendar"
-                        className="p-2 rounded-xl bg-white border border-slate-200 text-slate-600 hover:text-blue-700 hover:border-blue-200 transition"
+                        className={`p-2 rounded-xl border transition ${
+                          darkMode
+                            ? "bg-slate-800 border-slate-700 text-slate-300 hover:text-blue-400 hover:border-blue-500/50"
+                            : "bg-white border-slate-200 text-slate-600 hover:text-blue-700 hover:border-blue-200"
+                        }`}
                       >
                         <Calendar className="w-3.5 h-3.5" />
                       </a>
@@ -1300,7 +1840,11 @@ function Dashboard() {
                       onClick={() => handleDelete(selectedItem.id)}
                       disabled={selectedItem.syncing}
                       title="Delete Document"
-                      className="p-2 rounded-xl bg-white border border-slate-200 text-slate-400 hover:text-rose-600 hover:border-rose-200 hover:bg-rose-50 transition cursor-pointer disabled:opacity-40"
+                      className={`p-2 rounded-xl border transition cursor-pointer disabled:opacity-40 ${
+                        darkMode
+                          ? "bg-slate-800 border-slate-700 text-slate-400 hover:text-rose-400 hover:border-rose-800 hover:bg-rose-950/60"
+                          : "bg-white border-slate-200 text-slate-400 hover:text-rose-600 hover:border-rose-200 hover:bg-rose-50"
+                      }`}
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -1308,41 +1852,83 @@ function Dashboard() {
                 </div>
 
                 {/* Metadata Grid */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-slate-100">
-                  <div className="p-3 rounded-xl bg-slate-50/80 border border-slate-100">
+                <div
+                  className={`grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-3 pt-2 border-t ${
+                    darkMode ? "border-slate-800" : "border-slate-100"
+                  }`}
+                >
+                  <div
+                    className={`p-3 rounded-xl border ${
+                      darkMode
+                        ? "bg-slate-800/60 border-slate-800"
+                        : "bg-slate-50/80 border-slate-100"
+                    }`}
+                  >
                     <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                       Document Expiry
                     </p>
-                    <p className="text-sm font-semibold text-slate-900 mt-1 tabular-nums">
+                    <p
+                      className={`text-sm font-semibold mt-1 tabular-nums ${
+                        darkMode ? "text-slate-100" : "text-slate-900"
+                      }`}
+                    >
                       {selectedItem.expiryDate}
                     </p>
                   </div>
 
-                  <div className="p-3 rounded-xl bg-slate-50/80 border border-slate-100">
+                  <div
+                    className={`p-3 rounded-xl border ${
+                      darkMode
+                        ? "bg-slate-800/60 border-slate-800"
+                        : "bg-slate-50/80 border-slate-100"
+                    }`}
+                  >
                     <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                       Reminder Trigger
                     </p>
-                    <p className="text-sm font-semibold text-blue-700 mt-1 tabular-nums">
+                    <p
+                      className={`text-sm font-semibold mt-1 tabular-nums ${
+                        darkMode ? "text-blue-400" : "text-blue-700"
+                      }`}
+                    >
                       {selectedItem.remindAt}{" "}
-                      <span className="text-[11px] font-normal text-slate-500">
+                      <span className="text-[11px] font-normal text-slate-400">
                         ({formatLeadTime(selectedItem.remindBeforeMonths, selectedItem.remindBeforeDays)})
                       </span>
                     </p>
                   </div>
 
-                  <div className="p-3 rounded-xl bg-slate-50/80 border border-slate-100">
+                  <div
+                    className={`p-3 rounded-xl border ${
+                      darkMode
+                        ? "bg-slate-800/60 border-slate-800"
+                        : "bg-slate-50/80 border-slate-100"
+                    }`}
+                  >
                     <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                       Active Channels
                     </p>
-                    <div className="flex items-center gap-2 mt-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
                       {selectedItem.notifyMobile && (
-                        <span className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 bg-blue-50 px-2 py-0.5 rounded-md border border-blue-100">
+                        <span
+                          className={`inline-flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-md border ${
+                            darkMode
+                              ? "text-blue-300 bg-blue-950/60 border-blue-800/80"
+                              : "text-blue-700 bg-blue-50 border-blue-100"
+                          }`}
+                        >
                           <Smartphone className="w-3 h-3" />
-                          Mobile Sound
+                          iOS & Android
                         </span>
                       )}
                       {selectedItem.notifyEmail && (
-                        <span className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 bg-blue-50 px-2 py-0.5 rounded-md border border-blue-100">
+                        <span
+                          className={`inline-flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-md border ${
+                            darkMode
+                              ? "text-blue-300 bg-blue-950/60 border-blue-800/80"
+                              : "text-blue-700 bg-blue-50 border-blue-100"
+                          }`}
+                        >
                           <Mail className="w-3 h-3" />
                           Gmail
                         </span>
@@ -1355,24 +1941,48 @@ function Dashboard() {
                 </div>
 
                 {selectedItem.notes && (
-                  <div className="text-xs text-slate-600 bg-blue-50/40 border border-blue-100/80 rounded-xl px-3.5 py-2.5">
-                    <span className="font-semibold text-slate-800 mr-1.5">Notes:</span>
+                  <div
+                    className={`text-xs rounded-xl px-3.5 py-2.5 border ${
+                      darkMode
+                        ? "text-slate-300 bg-blue-950/30 border-blue-900/60"
+                        : "text-slate-600 bg-blue-50/40 border-blue-100/80"
+                    }`}
+                  >
+                    <span
+                      className={`font-semibold mr-1.5 ${
+                        darkMode ? "text-slate-100" : "text-slate-800"
+                      }`}
+                    >
+                      Notes:
+                    </span>
                     {selectedItem.notes}
                   </div>
                 )}
               </div>
 
               {/* Secure Document Preview Frame */}
-              <div className="flex-1 min-h-[380px] bg-white rounded-2xl border border-slate-200/80 overflow-hidden flex flex-col shadow-2xs">
-                <div className="px-4 py-2.5 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
-                  <span className="text-[11px] font-medium text-slate-500">
+              <div
+                className={`flex-1 min-h-[420px] sm:min-h-[480px] rounded-2xl border overflow-hidden flex flex-col shadow-xs ${
+                  darkMode
+                    ? "bg-slate-900 border-slate-800"
+                    : "bg-white border-slate-200/80"
+                }`}
+              >
+                <div
+                  className={`px-4 py-2.5 border-b flex items-center justify-between ${
+                    darkMode
+                      ? "border-slate-800 bg-slate-900/80"
+                      : "border-slate-100 bg-slate-50/50"
+                  }`}
+                >
+                  <span className="text-[11px] font-medium text-slate-400">
                     Secure Document Preview
                   </span>
                   <a
                     href={selectedItem.webViewLink}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="text-[11px] font-medium text-blue-600 hover:underline"
+                    className="text-[11px] font-medium text-blue-500 hover:underline"
                   >
                     Open full screen
                   </a>
@@ -1382,13 +1992,13 @@ function Dashboard() {
                   <iframe
                     src={`https://drive.google.com/file/d/${selectedItem.driveFileId}/preview`}
                     title={selectedItem.title}
-                    className="w-full flex-1 border-0"
+                    className="w-full flex-1 border-0 bg-white"
                   />
                 ) : selectedItem.localPreviewUrl ? (
                   <iframe
                     src={selectedItem.localPreviewUrl}
                     title={selectedItem.title}
-                    className="w-full flex-1 border-0"
+                    className="w-full flex-1 border-0 bg-white"
                   />
                 ) : (
                   <div className="flex-1 flex items-center justify-center text-xs text-slate-400 p-8">
@@ -1403,28 +2013,50 @@ function Dashboard() {
 
       {/* Create / Upload Document Modal */}
       {createModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/30 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xl max-w-lg w-full p-6 space-y-5 max-h-[92vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3.5">
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div
+            className={`rounded-t-3xl sm:rounded-2xl border shadow-2xl max-w-lg w-full p-5 sm:p-6 space-y-4 sm:space-y-5 max-h-[92vh] overflow-y-auto ${
+              darkMode
+                ? "bg-slate-900 border-slate-800"
+                : "bg-white border-slate-200/90"
+            }`}
+          >
+            <div
+              className={`flex items-center justify-between border-b pb-3.5 ${
+                darkMode ? "border-slate-800" : "border-slate-100"
+              }`}
+            >
               <div>
-                <h3 className="text-base font-semibold tracking-tight text-slate-900">
+                <h3
+                  className={`text-base font-semibold tracking-tight ${
+                    darkMode ? "text-slate-100" : "text-slate-900"
+                  }`}
+                >
                   Upload Document & Renewal Reminder
                 </h3>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  Stores in Google Drive and schedules mobile sound & Gmail alerts.
+                  Stores in Google Drive and syncs alerts across iOS, Android & Gmail.
                 </p>
               </div>
               <button
                 onClick={() => setCreateModalOpen(false)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition cursor-pointer"
+                className={`p-1.5 rounded-lg transition cursor-pointer ${
+                  darkMode
+                    ? "text-slate-400 hover:text-slate-200 hover:bg-slate-800"
+                    : "text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+                }`}
               >
-                <X className="w-4.5 h-4.5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
 
             <form onSubmit={handleCreate} className="space-y-4">
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                <label
+                  className={`block text-xs font-medium mb-1.5 ${
+                    darkMode ? "text-slate-300" : "text-slate-700"
+                  }`}
+                >
                   Document Title *
                 </label>
                 <input
@@ -1433,25 +2065,37 @@ function Dashboard() {
                   placeholder="e.g., Passport, Trade License, Insurance"
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-600 focus:ring-3 focus:ring-blue-600/10 transition"
+                  className={`w-full rounded-xl border px-3.5 py-2.5 text-base sm:text-sm placeholder:text-slate-400 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15 transition ${
+                    darkMode
+                      ? "border-slate-700 bg-slate-800 text-slate-100"
+                      : "border-slate-200 bg-white text-slate-900"
+                  }`}
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                <label
+                  className={`block text-xs font-medium mb-1.5 ${
+                    darkMode ? "text-slate-300" : "text-slate-700"
+                  }`}
+                >
                   Document File *
                 </label>
                 <label
                   htmlFor="doc-file-input"
                   className={`flex items-center justify-between w-full rounded-xl border px-3.5 py-2.5 text-sm cursor-pointer transition ${
                     file
-                      ? "border-blue-200 bg-blue-50/40 text-slate-900"
-                      : "border-slate-200 bg-white text-slate-500 hover:border-blue-300 hover:bg-slate-50/50"
+                      ? darkMode
+                        ? "border-blue-700 bg-blue-950/40 text-slate-100"
+                        : "border-blue-200 bg-blue-50/40 text-slate-900"
+                      : darkMode
+                        ? "border-slate-700 bg-slate-800 text-slate-400 hover:border-blue-500"
+                        : "border-slate-200 bg-white text-slate-500 hover:border-blue-300 hover:bg-slate-50/50"
                   }`}
                 >
                   <span className="flex items-center gap-2 truncate">
                     {file ? (
-                      <FileCheck2 className="w-4 h-4 text-blue-600 shrink-0" />
+                      <FileCheck2 className="w-4 h-4 text-blue-500 shrink-0" />
                     ) : (
                       <Upload className="w-4 h-4 text-slate-400 shrink-0" />
                     )}
@@ -1459,7 +2103,7 @@ function Dashboard() {
                       {file ? file.name : "Choose PDF, image, or document..."}
                     </span>
                   </span>
-                  <span className="text-[11px] font-medium text-blue-600 ml-2 shrink-0">
+                  <span className="text-[11px] font-medium text-blue-500 ml-2 shrink-0">
                     {file ? formatBytes(file.size) : "Browse"}
                   </span>
                 </label>
@@ -1474,7 +2118,11 @@ function Dashboard() {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                  <label
+                    className={`block text-xs font-medium mb-1.5 ${
+                      darkMode ? "text-slate-300" : "text-slate-700"
+                    }`}
+                  >
                     Expiry Date *
                   </label>
                   <input
@@ -1482,12 +2130,20 @@ function Dashboard() {
                     required
                     value={expiryDate}
                     onChange={(e) => setExpiryDate(e.target.value)}
-                    className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm text-slate-900 focus:outline-none focus:border-blue-600 focus:ring-3 focus:ring-blue-600/10 transition"
+                    className={`w-full rounded-xl border px-3.5 py-2 text-base sm:text-sm focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15 transition ${
+                      darkMode
+                        ? "border-slate-700 bg-slate-800 text-slate-100 [color-scheme:dark]"
+                        : "border-slate-200 bg-white text-slate-900"
+                    }`}
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                  <label
+                    className={`block text-xs font-medium mb-1.5 ${
+                      darkMode ? "text-slate-300" : "text-slate-700"
+                    }`}
+                  >
                     Lead Time Before Expiry *
                   </label>
                   <div className="grid grid-cols-2 gap-2">
@@ -1499,7 +2155,11 @@ function Dashboard() {
                         value={remindBeforeMonths}
                         onChange={(e) => setRemindBeforeMonths(e.target.value)}
                         placeholder="0"
-                        className="w-full rounded-xl border border-slate-200 bg-white pl-3 pr-10 py-2 text-sm text-slate-900 tabular-nums focus:outline-none focus:border-blue-600 focus:ring-3 focus:ring-blue-600/10 transition"
+                        className={`w-full rounded-xl border pl-3 pr-10 py-2 text-base sm:text-sm tabular-nums focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15 transition ${
+                          darkMode
+                            ? "border-slate-700 bg-slate-800 text-slate-100"
+                            : "border-slate-200 bg-white text-slate-900"
+                        }`}
                       />
                       <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] text-slate-400">
                         Mo
@@ -1514,7 +2174,11 @@ function Dashboard() {
                         value={remindBeforeDays}
                         onChange={(e) => setRemindBeforeDays(e.target.value)}
                         placeholder="0"
-                        className="w-full rounded-xl border border-slate-200 bg-white pl-3 pr-11 py-2 text-sm text-slate-900 tabular-nums focus:outline-none focus:border-blue-600 focus:ring-3 focus:ring-blue-600/10 transition"
+                        className={`w-full rounded-xl border pl-3 pr-11 py-2 text-base sm:text-sm tabular-nums focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15 transition ${
+                          darkMode
+                            ? "border-slate-700 bg-slate-800 text-slate-100"
+                            : "border-slate-200 bg-white text-slate-900"
+                        }`}
                       />
                       <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] text-slate-400">
                         Days
@@ -1525,7 +2189,11 @@ function Dashboard() {
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                <label
+                  className={`block text-xs font-medium mb-1.5 ${
+                    darkMode ? "text-slate-300" : "text-slate-700"
+                  }`}
+                >
                   Notes <span className="text-slate-400 font-normal">(Optional)</span>
                 </label>
                 <input
@@ -1533,7 +2201,11 @@ function Dashboard() {
                   placeholder="Reference number, portal URL, or renewal notes"
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
-                  className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-600 focus:ring-3 focus:ring-blue-600/10 transition"
+                  className={`w-full rounded-xl border px-3.5 py-2 text-base sm:text-sm placeholder:text-slate-400 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15 transition ${
+                    darkMode
+                      ? "border-slate-700 bg-slate-800 text-slate-100"
+                      : "border-slate-200 bg-white text-slate-900"
+                  }`}
                 />
               </div>
 
@@ -1543,19 +2215,34 @@ function Dashboard() {
                   onClick={() => setNotifyMobile((v) => !v)}
                   className={`flex items-center justify-between p-3 rounded-xl border text-left transition cursor-pointer ${
                     notifyMobile
-                      ? "border-blue-600 bg-blue-50/40"
-                      : "border-slate-200 bg-white hover:border-slate-300"
+                      ? darkMode
+                        ? "border-blue-500 bg-blue-950/40"
+                        : "border-blue-600 bg-blue-50/40"
+                      : darkMode
+                        ? "border-slate-700 bg-slate-800 hover:border-slate-600"
+                        : "border-slate-200 bg-white hover:border-slate-300"
                   }`}
                 >
-                  <span className="flex items-center gap-2 text-xs font-medium text-slate-800">
-                    <Smartphone className="w-3.5 h-3.5 text-blue-600" />
-                    Mobile Sound
-                  </span>
+                  <div>
+                    <span
+                      className={`flex items-center gap-2 text-xs font-medium ${
+                        darkMode ? "text-slate-200" : "text-slate-800"
+                      }`}
+                    >
+                      <Smartphone className="w-3.5 h-3.5 text-blue-500" />
+                      iOS & Android Alert
+                    </span>
+                    <span className="block text-[10px] text-slate-400 mt-0.5 pl-5">
+                      Auto-removes when renewed
+                    </span>
+                  </div>
                   <span
-                    className={`w-4 h-4 rounded flex items-center justify-center border ${
+                    className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 ${
                       notifyMobile
                         ? "bg-blue-600 border-blue-600 text-white"
-                        : "border-slate-300 bg-white"
+                        : darkMode
+                          ? "border-slate-600 bg-slate-900"
+                          : "border-slate-300 bg-white"
                     }`}
                   >
                     {notifyMobile && <Check className="w-3 h-3 stroke-[2.5]" />}
@@ -1567,19 +2254,34 @@ function Dashboard() {
                   onClick={() => setNotifyEmail((v) => !v)}
                   className={`flex items-center justify-between p-3 rounded-xl border text-left transition cursor-pointer ${
                     notifyEmail
-                      ? "border-blue-600 bg-blue-50/40"
-                      : "border-slate-200 bg-white hover:border-slate-300"
+                      ? darkMode
+                        ? "border-blue-500 bg-blue-950/40"
+                        : "border-blue-600 bg-blue-50/40"
+                      : darkMode
+                        ? "border-slate-700 bg-slate-800 hover:border-slate-600"
+                        : "border-slate-200 bg-white hover:border-slate-300"
                   }`}
                 >
-                  <span className="flex items-center gap-2 text-xs font-medium text-slate-800">
-                    <Mail className="w-3.5 h-3.5 text-blue-600" />
-                    Gmail Alert
-                  </span>
+                  <div>
+                    <span
+                      className={`flex items-center gap-2 text-xs font-medium ${
+                        darkMode ? "text-slate-200" : "text-slate-800"
+                      }`}
+                    >
+                      <Mail className="w-3.5 h-3.5 text-blue-500" />
+                      Gmail Alert
+                    </span>
+                    <span className="block text-[10px] text-slate-400 mt-0.5 pl-5">
+                      Clean renewal notice email
+                    </span>
+                  </div>
                   <span
-                    className={`w-4 h-4 rounded flex items-center justify-center border ${
+                    className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 ${
                       notifyEmail
                         ? "bg-blue-600 border-blue-600 text-white"
-                        : "border-slate-300 bg-white"
+                        : darkMode
+                          ? "border-slate-600 bg-slate-900"
+                          : "border-slate-300 bg-white"
                     }`}
                   >
                     {notifyEmail && <Check className="w-3 h-3 stroke-[2.5]" />}
@@ -1588,14 +2290,20 @@ function Dashboard() {
               </div>
 
               {previewRemindDate && (
-                <div className="flex items-center gap-2 text-xs bg-blue-50/70 text-blue-900 border border-blue-100 px-3.5 py-2.5 rounded-xl">
-                  <BellRing className="w-4 h-4 text-blue-600 shrink-0" />
+                <div
+                  className={`flex items-center gap-2 text-xs border px-3.5 py-2.5 rounded-xl ${
+                    darkMode
+                      ? "bg-blue-950/50 text-blue-200 border-blue-900/80"
+                      : "bg-blue-50/70 text-blue-900 border-blue-100"
+                  }`}
+                >
+                  <BellRing className="w-4 h-4 text-blue-500 shrink-0" />
                   {!notifyMobile && !notifyEmail ? (
                     <span>Alerts disabled. Document saves to Google Drive only.</span>
                   ) : triggersImmediately ? (
                     <span>
                       <strong>Triggers Today ({previewRemindDate}):</strong> Gmail sends immediately
-                      and mobile sound rings in 3 minutes.
+                      and mobile alert fires in 3 minutes across iOS & Android.
                     </span>
                   ) : (
                     <span>
@@ -1610,15 +2318,18 @@ function Dashboard() {
                 <button
                   type="button"
                   onClick={() => setCreateModalOpen(false)}
-                  className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50 transition cursor-pointer"
+                  className={`px-4 py-2.5 sm:py-2 rounded-xl border text-xs font-medium transition cursor-pointer ${
+                    darkMode
+                      ? "border-slate-700 text-slate-300 hover:bg-slate-800"
+                      : "border-slate-200 text-slate-600 hover:bg-slate-50"
+                  }`}
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-xs shadow-blue-600/15 transition cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 sm:py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-sm shadow-blue-600/15 transition cursor-pointer"
                 >
-                  <Upload className="w-3.5 h-3.5" />
                   Save Document
                 </button>
               </div>
@@ -1629,11 +2340,25 @@ function Dashboard() {
 
       {/* Edit / Reupload Modal */}
       {editingItem && (
-        <div className="fixed inset-0 z-50 bg-slate-900/30 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xl max-w-lg w-full p-6 space-y-5 max-h-[92vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3.5">
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div
+            className={`rounded-t-3xl sm:rounded-2xl border shadow-2xl max-w-lg w-full p-5 sm:p-6 space-y-4 sm:space-y-5 max-h-[92vh] overflow-y-auto ${
+              darkMode
+                ? "bg-slate-900 border-slate-800"
+                : "bg-white border-slate-200/90"
+            }`}
+          >
+            <div
+              className={`flex items-center justify-between border-b pb-3.5 ${
+                darkMode ? "border-slate-800" : "border-slate-100"
+              }`}
+            >
               <div>
-                <h3 className="text-base font-semibold tracking-tight text-slate-900">
+                <h3
+                  className={`text-base font-semibold tracking-tight ${
+                    darkMode ? "text-slate-100" : "text-slate-900"
+                  }`}
+                >
                   Update Document & Reminder
                 </h3>
                 <p className="text-xs text-slate-400 mt-0.5">
@@ -1642,15 +2367,23 @@ function Dashboard() {
               </div>
               <button
                 onClick={() => setEditingItem(null)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition cursor-pointer"
+                className={`p-1.5 rounded-lg transition cursor-pointer ${
+                  darkMode
+                    ? "text-slate-400 hover:text-slate-200 hover:bg-slate-800"
+                    : "text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+                }`}
               >
-                <X className="w-4.5 h-4.5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
 
             <form onSubmit={handleUpdateReupload} className="space-y-4">
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                <label
+                  className={`block text-xs font-medium mb-1.5 ${
+                    darkMode ? "text-slate-300" : "text-slate-700"
+                  }`}
+                >
                   Document Title *
                 </label>
                 <input
@@ -1658,29 +2391,41 @@ function Dashboard() {
                   required
                   value={editTitle}
                   onChange={(e) => setEditTitle(e.target.value)}
-                  className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:outline-none focus:border-blue-600 focus:ring-3 focus:ring-blue-600/10 transition"
+                  className={`w-full rounded-xl border px-3.5 py-2.5 text-base sm:text-sm focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15 transition ${
+                    darkMode
+                      ? "border-slate-700 bg-slate-800 text-slate-100"
+                      : "border-slate-200 bg-white text-slate-900"
+                  }`}
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                <label
+                  className={`block text-xs font-medium mb-1.5 ${
+                    darkMode ? "text-slate-300" : "text-slate-700"
+                  }`}
+                >
                   Replace File <span className="text-slate-400 font-normal">(Optional)</span>
                 </label>
                 <label
                   htmlFor="edit-doc-file-input"
                   className={`flex items-center justify-between w-full rounded-xl border px-3.5 py-2.5 text-xs cursor-pointer transition ${
                     editFile
-                      ? "border-blue-200 bg-blue-50/40 text-slate-900"
-                      : "border-slate-200 bg-white text-slate-500 hover:border-blue-300"
+                      ? darkMode
+                        ? "border-blue-700 bg-blue-950/40 text-slate-100"
+                        : "border-blue-200 bg-blue-50/40 text-slate-900"
+                      : darkMode
+                        ? "border-slate-700 bg-slate-800 text-slate-400 hover:border-blue-500"
+                        : "border-slate-200 bg-white text-slate-500 hover:border-blue-300"
                   }`}
                 >
                   <span className="flex items-center gap-2 truncate">
-                    <Upload className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                    <Upload className="w-3.5 h-3.5 text-blue-500 shrink-0" />
                     <span className="truncate font-medium">
                       {editFile ? editFile.name : `Current: ${editingItem.fileName}`}
                     </span>
                   </span>
-                  <span className="text-[11px] font-medium text-blue-600 ml-2 shrink-0">
+                  <span className="text-[11px] font-medium text-blue-500 ml-2 shrink-0">
                     {editFile ? formatBytes(editFile.size) : "Replace"}
                   </span>
                 </label>
@@ -1694,7 +2439,11 @@ function Dashboard() {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                  <label
+                    className={`block text-xs font-medium mb-1.5 ${
+                      darkMode ? "text-slate-300" : "text-slate-700"
+                    }`}
+                  >
                     Expiry Date *
                   </label>
                   <input
@@ -1702,12 +2451,20 @@ function Dashboard() {
                     required
                     value={editExpiryDate}
                     onChange={(e) => setEditExpiryDate(e.target.value)}
-                    className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm text-slate-900 focus:outline-none focus:border-blue-600 focus:ring-3 focus:ring-blue-600/10 transition"
+                    className={`w-full rounded-xl border px-3.5 py-2 text-base sm:text-sm focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15 transition ${
+                      darkMode
+                        ? "border-slate-700 bg-slate-800 text-slate-100 [color-scheme:dark]"
+                        : "border-slate-200 bg-white text-slate-900"
+                    }`}
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                  <label
+                    className={`block text-xs font-medium mb-1.5 ${
+                      darkMode ? "text-slate-300" : "text-slate-700"
+                    }`}
+                  >
                     Lead Time Before Expiry
                   </label>
                   <div className="grid grid-cols-2 gap-2">
@@ -1718,7 +2475,11 @@ function Dashboard() {
                         max={60}
                         value={editMonths}
                         onChange={(e) => setEditMonths(e.target.value)}
-                        className="w-full rounded-xl border border-slate-200 bg-white pl-3 pr-10 py-2 text-sm text-slate-900 tabular-nums focus:outline-none focus:border-blue-600 focus:ring-3 focus:ring-blue-600/10 transition"
+                        className={`w-full rounded-xl border pl-3 pr-10 py-2 text-base sm:text-sm tabular-nums focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15 transition ${
+                          darkMode
+                            ? "border-slate-700 bg-slate-800 text-slate-100"
+                            : "border-slate-200 bg-white text-slate-900"
+                        }`}
                       />
                       <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] text-slate-400">
                         Mo
@@ -1731,7 +2492,11 @@ function Dashboard() {
                         max={365}
                         value={editDays}
                         onChange={(e) => setEditDays(e.target.value)}
-                        className="w-full rounded-xl border border-slate-200 bg-white pl-3 pr-11 py-2 text-sm text-slate-900 tabular-nums focus:outline-none focus:border-blue-600 focus:ring-3 focus:ring-blue-600/10 transition"
+                        className={`w-full rounded-xl border pl-3 pr-11 py-2 text-base sm:text-sm tabular-nums focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15 transition ${
+                          darkMode
+                            ? "border-slate-700 bg-slate-800 text-slate-100"
+                            : "border-slate-200 bg-white text-slate-900"
+                        }`}
                       />
                       <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] text-slate-400">
                         Days
@@ -1742,12 +2507,22 @@ function Dashboard() {
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1.5">Notes</label>
+                <label
+                  className={`block text-xs font-medium mb-1.5 ${
+                    darkMode ? "text-slate-300" : "text-slate-700"
+                  }`}
+                >
+                  Notes
+                </label>
                 <input
                   type="text"
                   value={editNotes}
                   onChange={(e) => setEditNotes(e.target.value)}
-                  className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm text-slate-900 focus:outline-none focus:border-blue-600 focus:ring-3 focus:ring-blue-600/10 transition"
+                  className={`w-full rounded-xl border px-3.5 py-2 text-base sm:text-sm focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15 transition ${
+                    darkMode
+                      ? "border-slate-700 bg-slate-800 text-slate-100"
+                      : "border-slate-200 bg-white text-slate-900"
+                  }`}
                 />
               </div>
 
@@ -1757,19 +2532,25 @@ function Dashboard() {
                   onClick={() => setEditNotifyMobile((v) => !v)}
                   className={`flex items-center justify-between p-2.5 rounded-xl border text-xs font-medium transition cursor-pointer ${
                     editNotifyMobile
-                      ? "border-blue-600 bg-blue-50/40 text-slate-900"
-                      : "border-slate-200 bg-white text-slate-600"
+                      ? darkMode
+                        ? "border-blue-500 bg-blue-950/40 text-slate-100"
+                        : "border-blue-600 bg-blue-50/40 text-slate-900"
+                      : darkMode
+                        ? "border-slate-700 bg-slate-800 text-slate-300"
+                        : "border-slate-200 bg-white text-slate-600"
                   }`}
                 >
                   <span className="flex items-center gap-2">
-                    <Smartphone className="w-3.5 h-3.5 text-blue-600" />
-                    Mobile Sound
+                    <Smartphone className="w-3.5 h-3.5 text-blue-500" />
+                    iOS & Android Alert
                   </span>
                   <span
                     className={`w-4 h-4 rounded flex items-center justify-center border ${
                       editNotifyMobile
                         ? "bg-blue-600 border-blue-600 text-white"
-                        : "border-slate-300 bg-white"
+                        : darkMode
+                          ? "border-slate-600 bg-slate-900"
+                          : "border-slate-300 bg-white"
                     }`}
                   >
                     {editNotifyMobile && <Check className="w-3 h-3 stroke-[2.5]" />}
@@ -1781,19 +2562,25 @@ function Dashboard() {
                   onClick={() => setEditNotifyEmail((v) => !v)}
                   className={`flex items-center justify-between p-2.5 rounded-xl border text-xs font-medium transition cursor-pointer ${
                     editNotifyEmail
-                      ? "border-blue-600 bg-blue-50/40 text-slate-900"
-                      : "border-slate-200 bg-white text-slate-600"
+                      ? darkMode
+                        ? "border-blue-500 bg-blue-950/40 text-slate-100"
+                        : "border-blue-600 bg-blue-50/40 text-slate-900"
+                      : darkMode
+                        ? "border-slate-700 bg-slate-800 text-slate-300"
+                        : "border-slate-200 bg-white text-slate-600"
                   }`}
                 >
                   <span className="flex items-center gap-2">
-                    <Mail className="w-3.5 h-3.5 text-blue-600" />
+                    <Mail className="w-3.5 h-3.5 text-blue-500" />
                     Gmail Alert
                   </span>
                   <span
                     className={`w-4 h-4 rounded flex items-center justify-center border ${
                       editNotifyEmail
                         ? "bg-blue-600 border-blue-600 text-white"
-                        : "border-slate-300 bg-white"
+                        : darkMode
+                          ? "border-slate-600 bg-slate-900"
+                          : "border-slate-300 bg-white"
                     }`}
                   >
                     {editNotifyEmail && <Check className="w-3 h-3 stroke-[2.5]" />}
@@ -1802,7 +2589,13 @@ function Dashboard() {
               </div>
 
               {editPreviewRemindDate && (
-                <p className="text-xs text-blue-900 bg-blue-50/70 border border-blue-100 rounded-xl px-3.5 py-2.5">
+                <p
+                  className={`text-xs border rounded-xl px-3.5 py-2.5 ${
+                    darkMode
+                      ? "text-blue-200 bg-blue-950/50 border-blue-900/80"
+                      : "text-blue-900 bg-blue-50/70 border-blue-100"
+                  }`}
+                >
                   Updated alert date: <strong>{editPreviewRemindDate}</strong>
                 </p>
               )}
@@ -1811,13 +2604,17 @@ function Dashboard() {
                 <button
                   type="button"
                   onClick={() => setEditingItem(null)}
-                  className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50 transition cursor-pointer"
+                  className={`px-4 py-2.5 sm:py-2 rounded-xl border text-xs font-medium transition cursor-pointer ${
+                    darkMode
+                      ? "border-slate-700 text-slate-300 hover:bg-slate-800"
+                      : "border-slate-200 text-slate-600 hover:bg-slate-50"
+                  }`}
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-xs shadow-blue-600/15 transition cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 sm:py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-sm shadow-blue-600/15 transition cursor-pointer"
                 >
                   Save Changes
                 </button>

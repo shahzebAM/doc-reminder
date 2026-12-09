@@ -420,7 +420,7 @@ function Dashboard() {
   useEffect(() => {
     function unlockDesktopAudio() {
       primeDesktopAudio();
-      if (pendingChimeOnInteraction) {
+      if (pendingChimeOnInteraction && devFlags.enableAudioChime) {
         playNotificationChime();
       }
     }
@@ -431,7 +431,7 @@ function Dashboard() {
       window.removeEventListener("pointerdown", unlockDesktopAudio);
       window.removeEventListener("keydown", unlockDesktopAudio);
     };
-  }, []);
+  }, [devFlags.enableAudioChime]);
 
   function showLeadLimitToast(message: string) {
     setLeadLimitToast(message);
@@ -542,7 +542,12 @@ function Dashboard() {
       try {
         const raw = localStorage.getItem(DEV_FLAGS_KEY);
         if (raw) {
-          setDevFlags({ ...DEFAULT_DEV_FLAGS, ...JSON.parse(raw) });
+          const parsed = JSON.parse(raw);
+          setDevFlags({
+            ...DEFAULT_DEV_FLAGS,
+            ...parsed,
+            enableAudioChime: parsed.enableAudioChime ?? true,
+          });
         }
       } catch {
         // Ignore invalid flags
@@ -646,13 +651,13 @@ function Dashboard() {
         const hasDueToday = list.some(
           (r) => !r.completed && r.remindAt <= currentToday && r.notifyMobile
         );
-        if (hasDueToday) {
+        if (hasDueToday && devFlags.enableAudioChime) {
           playNotificationChime();
         }
       })
       .catch((err: unknown) => setError(getErrMsg(err)))
       .finally(() => setInitialLoading(false));
-  }, [status]);
+  }, [status, devFlags.enableAudioChime]);
 
   function handleSelectDocument(id: string) {
     setSelectedId(id);
@@ -683,7 +688,9 @@ function Dashboard() {
     setTestingMobile(true);
     setError(null);
     setNotice(null);
-    await playNotificationChime();
+    if (devFlags.enableAudioChime) {
+      await playNotificationChime();
+    }
     try {
       const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
       const res = await fetch("/api/reminders", {
@@ -699,7 +706,9 @@ function Dashboard() {
         `Mobile sound test scheduled for ${data.scheduledTimeDisplay} (in 3 minutes). Synced to Google Calendar on iOS & Android.`
       );
       window.setTimeout(() => {
-        playNotificationChime();
+        if (devFlags.enableAudioChime) {
+          playNotificationChime();
+        }
       }, 3 * 60 * 1000);
     } catch (err: unknown) {
       setError(getErrMsg(err));
@@ -720,6 +729,9 @@ function Dashboard() {
       });
       const data = await parseApiResponse(res);
       if (!res.ok || data.error) throw new Error(data.error || "Test email failed");
+      if (devFlags.enableAudioChime) {
+        await playNotificationChime();
+      }
       setBellOpen(false);
       setSidebarTestMenuOpen(false);
       setNotice(`Test email sent immediately to ${data.email}. Check your Gmail inbox.`);
@@ -792,7 +804,7 @@ function Dashboard() {
       );
     }
 
-    if (remindAt <= clientToday && capturedMobile) {
+    if (remindAt <= clientToday && capturedMobile && devFlags.enableAudioChime) {
       playNotificationChime();
     }
 
@@ -904,7 +916,7 @@ function Dashboard() {
       )
     );
 
-    if (remindAt <= clientToday && capturedMobile) {
+    if (remindAt <= clientToday && capturedMobile && devFlags.enableAudioChime) {
       playNotificationChime();
     }
 
@@ -949,6 +961,10 @@ function Dashboard() {
     const snapshot = reminders;
     const nextCompleted = !item.completed;
     const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+
+    if (nextCompleted && devFlags.enableAudioChime) {
+      playNotificationChime();
+    }
 
     updateRemindersAndCache((prev) =>
       prev.map((r) => (r.id === item.id ? { ...r, completed: nextCompleted } : r))
@@ -1088,9 +1104,13 @@ function Dashboard() {
   const isTestingAny = testingMobile || testingEmail;
 
   function toggleCheckItem(id: string) {
+    const isChecking = !checkedIds.includes(id);
     setCheckedIds((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+      isChecking ? [...prev, id] : prev.filter((item) => item !== id)
     );
+    if (isChecking && devFlags.enableAudioChime) {
+      playNotificationChime();
+    }
   }
 
   function handleSelectAllToggle() {
@@ -1099,8 +1119,11 @@ function Dashboard() {
       checkedIds.length === filteredReminders.length
     ) {
       setCheckedIds([]);
-    } else {
+    } else if (filteredReminders.length > 0) {
       setCheckedIds(filteredReminders.map((r) => r.id));
+      if (devFlags.enableAudioChime) {
+        playNotificationChime();
+      }
     }
   }
 

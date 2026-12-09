@@ -93,58 +93,76 @@ const DEFAULT_DEV_FLAGS: DevFlags = {
   showStorageSync: true,
 };
 
-let sharedAudioCtx: AudioContext | null = null;
+let cachedChimeUrl: string | null = null;
 let pendingChimeOnInteraction = false;
 
-function getAudioContext(): AudioContext | null {
+function getChimeWavUrl(): string | null {
   if (typeof window === "undefined") return null;
-  const AudioCtx =
-    window.AudioContext ||
-    (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-  if (!AudioCtx) return null;
-  if (!sharedAudioCtx) {
-    sharedAudioCtx = new AudioCtx();
+  if (cachedChimeUrl) return cachedChimeUrl;
+
+  const sampleRate = 22050;
+  const durationSec = 1.1;
+  const numSamples = Math.floor(sampleRate * durationSec);
+  const buffer = new ArrayBuffer(44 + numSamples * 2);
+  const view = new DataView(buffer);
+
+  const writeStr = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i++) {
+      view.setUint8(offset + i, str.charCodeAt(i));
+    }
+  };
+
+  writeStr(0, "RIFF");
+  view.setUint32(4, 36 + numSamples * 2, true);
+  writeStr(8, "WAVE");
+  writeStr(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, "data");
+  view.setUint32(40, numSamples * 2, true);
+
+  const notes = [
+    { freq: 523.25, start: 0.0, len: 0.35 },
+    { freq: 659.25, start: 0.18, len: 0.38 },
+    { freq: 783.99, start: 0.36, len: 0.65 },
+  ];
+
+  for (let i = 0; i < numSamples; i++) {
+    const t = i / sampleRate;
+    let sample = 0;
+    for (const n of notes) {
+      if (t >= n.start && t <= n.start + n.len) {
+        const localT = t - n.start;
+        const env = Math.min(1, localT / 0.02) * Math.exp(-3.5 * localT);
+        sample += Math.sin(2 * Math.PI * n.freq * localT) * env * 0.45;
+      }
+    }
+    const clamped = Math.max(-1, Math.min(1, sample));
+    view.setInt16(44 + i * 2, clamped * 32767, true);
   }
-  return sharedAudioCtx;
+
+  const blob = new Blob([buffer], { type: "audio/wav" });
+  cachedChimeUrl = URL.createObjectURL(blob);
+  return cachedChimeUrl;
 }
 
 function primeDesktopAudio() {
-  const ctx = getAudioContext();
-  if (ctx && ctx.state === "suspended") {
-    ctx.resume().catch(() => {
-      // Will retry on next user gesture
-    });
-  }
+  getChimeWavUrl();
 }
 
 async function playNotificationChime() {
   try {
-    const ctx = getAudioContext();
-    if (!ctx) return;
-
-    if (ctx.state === "suspended") {
-      await ctx.resume();
-    }
-
-    if (ctx.state !== "running") {
-      pendingChimeOnInteraction = true;
-      return;
-    }
-
+    const url = getChimeWavUrl();
+    if (!url) return;
+    const audio = new Audio(url);
+    audio.volume = 1.0;
+    await audio.play();
     pendingChimeOnInteraction = false;
-    const notes = [587.33, 880];
-    notes.forEach((freq, idx) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = "triangle";
-      osc.frequency.setValueAtTime(freq, ctx.currentTime + idx * 0.16);
-      gain.gain.setValueAtTime(0.32, ctx.currentTime + idx * 0.16);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + idx * 0.16 + 0.45);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(ctx.currentTime + idx * 0.16);
-      osc.stop(ctx.currentTime + idx * 0.16 + 0.45);
-    });
   } catch {
     pendingChimeOnInteraction = true;
   }
@@ -401,19 +419,8 @@ function Dashboard() {
 
   useEffect(() => {
     function unlockDesktopAudio() {
-      const ctx = getAudioContext();
-      if (ctx && ctx.state === "suspended") {
-        ctx
-          .resume()
-          .then(() => {
-            if (pendingChimeOnInteraction) {
-              playNotificationChime();
-            }
-          })
-          .catch(() => {
-            // Ignore autoplay lock until next gesture
-          });
-      } else if (pendingChimeOnInteraction) {
+      primeDesktopAudio();
+      if (pendingChimeOnInteraction) {
         playNotificationChime();
       }
     }
@@ -639,13 +646,13 @@ function Dashboard() {
         const hasDueToday = list.some(
           (r) => !r.completed && r.remindAt <= currentToday && r.notifyMobile
         );
-        if (hasDueToday && devFlags.enableAudioChime) {
+        if (hasDueToday) {
           playNotificationChime();
         }
       })
       .catch((err: unknown) => setError(getErrMsg(err)))
       .finally(() => setInitialLoading(false));
-  }, [status, devFlags.enableAudioChime]);
+  }, [status]);
 
   function handleSelectDocument(id: string) {
     setSelectedId(id);
@@ -673,10 +680,10 @@ function Dashboard() {
   }
 
   async function handleTestMobile() {
-    primeDesktopAudio();
     setTestingMobile(true);
     setError(null);
     setNotice(null);
+    await playNotificationChime();
     try {
       const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
       const res = await fetch("/api/reminders", {
@@ -686,14 +693,14 @@ function Dashboard() {
       });
       const data = await parseApiResponse(res);
       if (!res.ok || data.error) throw new Error(data.error || "Test mobile alert failed");
-      if (devFlags.enableAudioChime) {
-        await playNotificationChime();
-      }
       setBellOpen(false);
       setSidebarTestMenuOpen(false);
       setNotice(
         `Mobile sound test scheduled for ${data.scheduledTimeDisplay} (in 3 minutes). Synced to Google Calendar on iOS & Android.`
       );
+      window.setTimeout(() => {
+        playNotificationChime();
+      }, 3 * 60 * 1000);
     } catch (err: unknown) {
       setError(getErrMsg(err));
     } finally {
@@ -785,7 +792,7 @@ function Dashboard() {
       );
     }
 
-    if (remindAt <= clientToday && capturedMobile && devFlags.enableAudioChime) {
+    if (remindAt <= clientToday && capturedMobile) {
       playNotificationChime();
     }
 
@@ -897,7 +904,7 @@ function Dashboard() {
       )
     );
 
-    if (remindAt <= clientToday && capturedMobile && devFlags.enableAudioChime) {
+    if (remindAt <= clientToday && capturedMobile) {
       playNotificationChime();
     }
 

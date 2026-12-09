@@ -319,6 +319,7 @@ function Dashboard() {
   const { data: session, status } = useSession();
   const [devFlags, setDevFlags] = useState<DevFlags>(DEFAULT_DEV_FLAGS);
   const [darkMode, setDarkMode] = useState(false);
+  const [todayStr, setTodayStr] = useState<string>("");
   const [reminders, setReminders] = useState<ReminderItem[]>([]);
   const [storageQuota, setStorageQuota] = useState<DriveStorageQuota | null>(null);
   const [initialLoading, setInitialLoading] = useState(true);
@@ -362,6 +363,10 @@ function Dashboard() {
   // Filter states
   const [activeTab, setActiveTab] = useState<FilterTab>("all");
   const [globalSearch, setGlobalSearch] = useState("");
+
+  useEffect(() => {
+    setTodayStr(getLocalTodayStr());
+  }, []);
 
   function showLeadLimitToast(message: string) {
     setLeadLimitToast(message);
@@ -542,9 +547,9 @@ function Dashboard() {
   }, [expiryDate, remindBeforeMonths, remindBeforeDays]);
 
   const triggersImmediately = useMemo(() => {
-    if (!previewRemindDate) return false;
-    return previewRemindDate <= getLocalTodayStr();
-  }, [previewRemindDate]);
+    if (!previewRemindDate || !todayStr) return false;
+    return previewRemindDate <= todayStr;
+  }, [previewRemindDate, todayStr]);
 
   const editPreviewRemindDate = useMemo(() => {
     const m = Math.min(MAX_LEAD_MONTHS, Math.max(0, Number(editMonths) || 0));
@@ -571,9 +576,10 @@ function Dashboard() {
         updateRemindersAndCache(list);
         updateStorageAndCache(data.storageQuota);
 
-        const todayStr = getLocalTodayStr();
+        const currentToday = getLocalTodayStr();
+        setTodayStr(currentToday);
         const hasDueToday = list.some(
-          (r) => !r.completed && r.remindAt <= todayStr && r.notifyMobile
+          (r) => !r.completed && r.remindAt <= currentToday && r.notifyMobile
         );
         if (hasDueToday && devFlags.enableAudioChime) {
           playNotificationChime();
@@ -952,9 +958,9 @@ function Dashboard() {
   }, [reminders]);
 
   const hasUrgentReminders = useMemo(() => {
-    const todayStr = getLocalTodayStr();
+    if (!todayStr || activeReminders.length === 0) return false;
     return activeReminders.some((r) => r.remindAt <= todayStr || r.expiryDate < todayStr);
-  }, [activeReminders]);
+  }, [activeReminders, todayStr]);
 
   const storageMetrics = useMemo(() => {
     if (!storageQuota) return null;

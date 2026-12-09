@@ -11,6 +11,7 @@ import {
   CalendarPlus,
   Check,
   ChevronDown,
+  Clock,
   FileCheck2,
   FilePlus2,
   FileText,
@@ -333,6 +334,7 @@ function Dashboard() {
   const [leadLimitToast, setLeadLimitToast] = useState<string | null>(null);
   const hydratedFromCache = useRef(false);
   const sidebarTestDropdownRef = useRef<HTMLDivElement | null>(null);
+  const bellDropdownRef = useRef<HTMLDivElement | null>(null);
   const leadToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Create modal states
@@ -448,18 +450,22 @@ function Dashboard() {
 
   useEffect(() => {
     function handleOutsideClick(e: MouseEvent) {
+      const target = e.target as Node;
       if (
         sidebarTestDropdownRef.current &&
-        !sidebarTestDropdownRef.current.contains(e.target as Node)
+        !sidebarTestDropdownRef.current.contains(target)
       ) {
         setSidebarTestMenuOpen(false);
       }
+      if (bellDropdownRef.current && !bellDropdownRef.current.contains(target)) {
+        setBellOpen(false);
+      }
     }
-    if (sidebarTestMenuOpen) {
+    if (sidebarTestMenuOpen || bellOpen) {
       document.addEventListener("mousedown", handleOutsideClick);
     }
     return () => document.removeEventListener("mousedown", handleOutsideClick);
-  }, [sidebarTestMenuOpen]);
+  }, [sidebarTestMenuOpen, bellOpen]);
 
   useEffect(() => {
     function syncDevFlags() {
@@ -939,6 +945,18 @@ function Dashboard() {
     return { overdue, upcoming, completed, total: reminders.length };
   }, [reminders, darkMode]);
 
+  const activeReminders = useMemo(() => {
+    const todayStr = getLocalTodayStr();
+    return reminders
+      .filter((item) => !item.completed)
+      .sort((a, b) => {
+        const aDue = a.remindAt <= todayStr ? 0 : 1;
+        const bDue = b.remindAt <= todayStr ? 0 : 1;
+        if (aDue !== bDue) return aDue - bDue;
+        return a.remindAt.localeCompare(b.remindAt);
+      });
+  }, [reminders]);
+
   const storageMetrics = useMemo(() => {
     if (!storageQuota) return null;
     const { limit, usage } = storageQuota;
@@ -992,7 +1010,8 @@ function Dashboard() {
   );
 
   const showSidebarTestBtn = devFlags.enableTestAlerts && devFlags.showSidebarTestAlert;
-  const showHeaderBell = devFlags.enableTestAlerts && devFlags.showHeaderBellDiagnostics;
+  const showHeaderBellDiagnostics =
+    devFlags.enableTestAlerts && devFlags.showHeaderBellDiagnostics;
   const isTestingAny = testingMobile || testingEmail;
 
   function toggleCheckItem(id: string) {
@@ -1124,8 +1143,8 @@ function Dashboard() {
           </div>
         </div>
 
-        {/* Right: Single Upload Button, Night Mode Toggle, Sign Out & Alert Bell */}
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 relative">
+        {/* Right: Upload, Night Mode Toggle, Sign Out & Notification Reminders Bell */}
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <button
             type="button"
             onClick={openCreateModal}
@@ -1162,107 +1181,230 @@ function Dashboard() {
             <span className="hidden sm:inline">SIGN OUT</span>
           </button>
 
-          {showHeaderBell && (
+          {/* Notification Bell with Mini Number Indicator */}
+          <div ref={bellDropdownRef} className="relative">
             <button
               type="button"
               onClick={() => setBellOpen((v) => !v)}
-              title="Test Mobile & Email Alerts"
+              title={
+                activeReminders.length > 0
+                  ? `${activeReminders.length} active reminder${
+                      activeReminders.length === 1 ? "" : "s"
+                    }`
+                  : "Reminders & Alerts"
+              }
+              aria-label="Notifications and reminders"
               className="w-9 h-9 rounded-full bg-blue-600 hover:bg-blue-700 text-white flex items-center justify-center shadow-sm shadow-blue-600/20 transition cursor-pointer relative"
             >
               <Bell className="w-4 h-4" />
-              {stats.overdue > 0 && (
+              {activeReminders.length > 0 && (
                 <span
-                  className={`absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-rose-500 ring-2 ${
-                    darkMode ? "ring-slate-900" : "ring-white"
-                  }`}
-                />
+                  className={`absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold leading-none flex items-center justify-center tabular-nums ring-2 ${
+                    stats.overdue > 0
+                      ? "bg-rose-500 text-white"
+                      : "bg-amber-400 text-slate-950"
+                  } ${darkMode ? "ring-slate-900" : "ring-white"}`}
+                >
+                  {activeReminders.length > 99 ? "99+" : activeReminders.length}
+                </span>
               )}
             </button>
-          )}
 
-          {showHeaderBell && bellOpen && (
-            <div
-              className={`absolute right-0 top-11 w-[calc(100vw-1.5rem)] max-w-xs rounded-2xl border shadow-xl p-4 z-50 space-y-3 ${
-                darkMode
-                  ? "bg-slate-900 border-slate-700"
-                  : "bg-white border-slate-200/90"
-              }`}
-            >
+            {bellOpen && (
               <div
-                className={`flex items-center justify-between border-b pb-2.5 ${
-                  darkMode ? "border-slate-800" : "border-slate-100"
+                className={`absolute right-0 top-11 w-[calc(100vw-1.5rem)] max-w-sm rounded-2xl border shadow-2xl p-4 z-50 space-y-3 ${
+                  darkMode
+                    ? "bg-slate-900 border-slate-700"
+                    : "bg-white border-slate-200/90"
                 }`}
               >
-                <div className="min-w-0">
-                  <p
-                    className={`text-xs font-semibold ${
-                      darkMode ? "text-slate-100" : "text-slate-900"
+                {/* Popover Header */}
+                <div
+                  className={`flex items-center justify-between border-b pb-2.5 ${
+                    darkMode ? "border-slate-800" : "border-slate-100"
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <p
+                        className={`text-xs font-semibold ${
+                          darkMode ? "text-slate-100" : "text-slate-900"
+                        }`}
+                      >
+                        Reminders
+                      </p>
+                      <span
+                        className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold tabular-nums ${
+                          activeReminders.length > 0
+                            ? stats.overdue > 0
+                              ? "bg-rose-500/15 text-rose-400"
+                              : darkMode
+                                ? "bg-blue-950 text-blue-300"
+                                : "bg-blue-50 text-blue-700"
+                            : darkMode
+                              ? "bg-slate-800 text-slate-400"
+                              : "bg-slate-100 text-slate-500"
+                        }`}
+                      >
+                        {activeReminders.length}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-400 truncate mt-0.5">
+                      {activeReminders.length === 0
+                        ? "No pending renewal alerts"
+                        : `${stats.overdue} due · ${stats.upcoming} upcoming`}
+                    </p>
+                  </div>
+                  <button
+                    onClick={() => setBellOpen(false)}
+                    aria-label="Close reminders"
+                    className={`p-1 rounded-lg cursor-pointer shrink-0 ${
+                      darkMode
+                        ? "text-slate-400 hover:text-slate-200"
+                        : "text-slate-400 hover:text-slate-700"
                     }`}
                   >
-                    Alert Diagnostics
-                  </p>
-                  <p className="text-[11px] text-slate-400 truncate">
-                    {session?.user?.email}
-                  </p>
+                    <X className="w-3.5 h-3.5" />
+                  </button>
                 </div>
-                <button
-                  onClick={() => setBellOpen(false)}
-                  className={`p-1 rounded-lg cursor-pointer shrink-0 ${
-                    darkMode
-                      ? "text-slate-400 hover:text-slate-200"
-                      : "text-slate-400 hover:text-slate-700"
-                  }`}
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
+
+                {/* Active Reminders List */}
+                {activeReminders.length === 0 ? (
+                  <div
+                    className={`py-6 px-3 rounded-xl border text-center ${
+                      darkMode
+                        ? "bg-slate-800/40 border-slate-800"
+                        : "bg-slate-50/70 border-slate-100"
+                    }`}
+                  >
+                    <BellRing className="w-5 h-5 text-blue-500 mx-auto mb-1.5 opacity-80" />
+                    <p
+                      className={`text-xs font-medium ${
+                        darkMode ? "text-slate-200" : "text-slate-700"
+                      }`}
+                    >
+                      All caught up
+                    </p>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      Upload a document to schedule renewal reminders here.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="max-h-64 overflow-y-auto space-y-1.5 pr-0.5">
+                    {activeReminders.map((item) => {
+                      const due = getDueStatus(
+                        item.remindAt,
+                        item.expiryDate,
+                        item.completed,
+                        darkMode
+                      );
+                      return (
+                        <div
+                          key={item.id}
+                          onClick={() => {
+                            handleSelectDocument(item.id);
+                            setBellOpen(false);
+                          }}
+                          className={`group flex items-start justify-between gap-2.5 p-2.5 rounded-xl border transition cursor-pointer ${
+                            darkMode
+                              ? "bg-slate-800/60 border-slate-800 hover:border-blue-500/50 hover:bg-slate-800"
+                              : "bg-slate-50/70 border-slate-200/70 hover:border-blue-300 hover:bg-blue-50/40"
+                          }`}
+                        >
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex items-center gap-1.5">
+                              <span
+                                className={`w-2 h-2 rounded-full shrink-0 ${due.dotClass}`}
+                              />
+                              <p
+                                className={`text-xs font-semibold truncate ${
+                                  darkMode ? "text-slate-100" : "text-slate-900"
+                                }`}
+                              >
+                                {item.title}
+                              </p>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-1.5 pl-3.5">
+                              <span
+                                className={`text-[10px] font-medium px-1.5 py-0.5 rounded-md border ${due.badgeClass}`}
+                              >
+                                {due.label}
+                              </span>
+                              <span className="inline-flex items-center gap-1 text-[10px] text-slate-400 tabular-nums">
+                                <Clock className="w-2.5 h-2.5" />
+                                {item.remindAt}
+                              </span>
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleToggleComplete(item);
+                            }}
+                            disabled={item.syncing}
+                            title="Mark as renewed"
+                            aria-label={`Mark ${item.title} as renewed`}
+                            className={`p-1.5 rounded-lg border transition cursor-pointer shrink-0 disabled:opacity-40 ${
+                              darkMode
+                                ? "border-slate-700 bg-slate-900 text-slate-400 hover:text-blue-400 hover:border-blue-500/50"
+                                : "border-slate-200 bg-white text-slate-400 hover:text-blue-600 hover:border-blue-300"
+                            }`}
+                          >
+                            <Check className="w-3 h-3" />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* Optional Diagnostic Quick Triggers */}
+                {showHeaderBellDiagnostics && (
+                  <div
+                    className={`pt-2.5 border-t space-y-2 ${
+                      darkMode ? "border-slate-800" : "border-slate-100"
+                    }`}
+                  >
+                    <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                      Alert Diagnostics
+                    </p>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={handleTestMobile}
+                        disabled={testingMobile}
+                        className={`flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl border text-[11px] font-medium transition cursor-pointer ${
+                          darkMode
+                            ? "border-slate-700 hover:border-blue-500/50 hover:bg-blue-950/40 text-slate-200"
+                            : "border-slate-200 hover:border-blue-200 hover:bg-blue-50/50 text-slate-700"
+                        }`}
+                      >
+                        <Smartphone className="w-3 h-3 text-blue-500 shrink-0" />
+                        <span>{testingMobile ? "Scheduling..." : "Mobile (3m)"}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleTestEmail}
+                        disabled={testingEmail}
+                        className={`flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl border text-[11px] font-medium transition cursor-pointer ${
+                          darkMode
+                            ? "border-slate-700 hover:border-blue-500/50 hover:bg-blue-950/40 text-slate-200"
+                            : "border-slate-200 hover:border-blue-200 hover:bg-blue-50/50 text-slate-700"
+                        }`}
+                      >
+                        <Mail className="w-3 h-3 text-blue-500 shrink-0" />
+                        <span>{testingEmail ? "Sending..." : "Test Gmail"}</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
-
-              <div className="space-y-2">
-                <button
-                  type="button"
-                  onClick={handleTestMobile}
-                  disabled={testingMobile}
-                  className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl border text-xs font-medium transition cursor-pointer ${
-                    darkMode
-                      ? "border-slate-700 hover:border-blue-500/50 hover:bg-blue-950/40 text-slate-200"
-                      : "border-slate-200 hover:border-blue-200 hover:bg-blue-50/50 text-slate-700"
-                  }`}
-                >
-                  <span className="flex items-center gap-2">
-                    <Smartphone className="w-3.5 h-3.5 text-blue-500" />
-                    {testingMobile ? "Scheduling..." : "Test iOS & Android Alert"}
-                  </span>
-                  <span className="text-[10px] text-blue-500 font-semibold">3 min</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleTestEmail}
-                  disabled={testingEmail}
-                  className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl border text-xs font-medium transition cursor-pointer ${
-                    darkMode
-                      ? "border-slate-700 hover:border-blue-500/50 hover:bg-blue-950/40 text-slate-200"
-                      : "border-slate-200 hover:border-blue-200 hover:bg-blue-50/50 text-slate-700"
-                  }`}
-                >
-                  <span className="flex items-center gap-2">
-                    <Mail className="w-3.5 h-3.5 text-blue-500" />
-                    {testingEmail ? "Sending..." : "Test Gmail Alert"}
-                  </span>
-                  <span className="text-[10px] text-blue-500 font-semibold">Instant</span>
-                </button>
-              </div>
-
-              <p
-                className={`text-[10px] text-slate-400 leading-relaxed pt-1 border-t ${
-                  darkMode ? "border-slate-800" : "border-slate-100"
-                }`}
-              >
-                Syncs via Google Calendar to iPhone, iPad (Apple Calendar / Google Calendar), and
-                Android.
-              </p>
-            </div>
-          )}
+            )}
+          </div>
         </div>
       </header>
 

@@ -93,6 +93,63 @@ const DEFAULT_DEV_FLAGS: DevFlags = {
   showStorageSync: true,
 };
 
+let sharedAudioCtx: AudioContext | null = null;
+let pendingChimeOnInteraction = false;
+
+function getAudioContext(): AudioContext | null {
+  if (typeof window === "undefined") return null;
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+  if (!AudioCtx) return null;
+  if (!sharedAudioCtx) {
+    sharedAudioCtx = new AudioCtx();
+  }
+  return sharedAudioCtx;
+}
+
+function primeDesktopAudio() {
+  const ctx = getAudioContext();
+  if (ctx && ctx.state === "suspended") {
+    ctx.resume().catch(() => {
+      // Will retry on next user gesture
+    });
+  }
+}
+
+async function playNotificationChime() {
+  try {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+
+    if (ctx.state === "suspended") {
+      await ctx.resume();
+    }
+
+    if (ctx.state !== "running") {
+      pendingChimeOnInteraction = true;
+      return;
+    }
+
+    pendingChimeOnInteraction = false;
+    const notes = [587.33, 880];
+    notes.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(freq, ctx.currentTime + idx * 0.16);
+      gain.gain.setValueAtTime(0.32, ctx.currentTime + idx * 0.16);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + idx * 0.16 + 0.45);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(ctx.currentTime + idx * 0.16);
+      osc.stop(ctx.currentTime + idx * 0.16 + 0.45);
+    });
+  } catch {
+    pendingChimeOnInteraction = true;
+  }
+}
+
 function getErrMsg(err: unknown): string {
   if (err instanceof Error && err.message) return err.message;
   return "Something went wrong";
@@ -117,32 +174,6 @@ function getLocalTodayStr(): string {
   const m = String(now.getMonth() + 1).padStart(2, "0");
   const d = String(now.getDate()).padStart(2, "0");
   return `${y}-${m}-${d}`;
-}
-
-function playNotificationChime() {
-  try {
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-
-    const ctx = new AudioCtx();
-    const notes = [587.33, 880];
-    notes.forEach((freq, idx) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = "sine";
-      osc.frequency.setValueAtTime(freq, ctx.currentTime + idx * 0.16);
-      gain.gain.setValueAtTime(0.18, ctx.currentTime + idx * 0.16);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + idx * 0.16 + 0.45);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(ctx.currentTime + idx * 0.16);
-      osc.stop(ctx.currentTime + idx * 0.16 + 0.45);
-    });
-  } catch {
-    // Ignore browser autoplay restrictions
-  }
 }
 
 function calculateReminderDate(
@@ -366,6 +397,33 @@ function Dashboard() {
 
   useEffect(() => {
     setTodayStr(getLocalTodayStr());
+  }, []);
+
+  useEffect(() => {
+    function unlockDesktopAudio() {
+      const ctx = getAudioContext();
+      if (ctx && ctx.state === "suspended") {
+        ctx
+          .resume()
+          .then(() => {
+            if (pendingChimeOnInteraction) {
+              playNotificationChime();
+            }
+          })
+          .catch(() => {
+            // Ignore autoplay lock until next gesture
+          });
+      } else if (pendingChimeOnInteraction) {
+        playNotificationChime();
+      }
+    }
+
+    window.addEventListener("pointerdown", unlockDesktopAudio);
+    window.addEventListener("keydown", unlockDesktopAudio);
+    return () => {
+      window.removeEventListener("pointerdown", unlockDesktopAudio);
+      window.removeEventListener("keydown", unlockDesktopAudio);
+    };
   }, []);
 
   function showLeadLimitToast(message: string) {
@@ -615,6 +673,7 @@ function Dashboard() {
   }
 
   async function handleTestMobile() {
+    primeDesktopAudio();
     setTestingMobile(true);
     setError(null);
     setNotice(null);
@@ -627,7 +686,9 @@ function Dashboard() {
       });
       const data = await parseApiResponse(res);
       if (!res.ok || data.error) throw new Error(data.error || "Test mobile alert failed");
-      if (devFlags.enableAudioChime) playNotificationChime();
+      if (devFlags.enableAudioChime) {
+        await playNotificationChime();
+      }
       setBellOpen(false);
       setSidebarTestMenuOpen(false);
       setNotice(
@@ -666,6 +727,7 @@ function Dashboard() {
     e.preventDefault();
     if (!file || !title || !expiryDate) return;
 
+    primeDesktopAudio();
     setError(null);
     setNotice(null);
     setLeadLimitToast(null);
@@ -794,6 +856,7 @@ function Dashboard() {
     e.preventDefault();
     if (!editingItem || !editTitle || !editExpiryDate) return;
 
+    primeDesktopAudio();
     setError(null);
     setNotice(null);
     setLeadLimitToast(null);
